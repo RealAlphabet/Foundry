@@ -221,6 +221,13 @@ Les tokens OAuth sont chiffres avec AES-256-GCM avant stockage.
 
 ## TOTP
 
+Etat TOTP :
+
+```txt
+GET /security/totp
+Authorization: Bearer <token>
+```
+
 Demarrer la configuration :
 
 ```txt
@@ -258,6 +265,82 @@ Desactiver TOTP :
 DELETE /totp
 Authorization: Bearer <token>
 ```
+
+La desactivation echoue si des passkeys ou backup codes actifs existent.
+
+## Backup codes
+
+Metadata :
+
+```txt
+GET /security/backup-codes
+Authorization: Bearer <token>
+```
+
+Reponse :
+
+```json
+{
+  "remaining": 8,
+  "createdAt": "2026-06-01T18:00:00.000Z",
+  "lastUsedAt": "2026-06-01T18:10:00.000Z"
+}
+```
+
+Regeneration :
+
+```txt
+POST /security/backup-codes/regenerate
+Authorization: Bearer <token>
+```
+
+Les codes sont retournes une seule fois.
+
+```json
+{
+  "codes": ["ABCD-EFGH-IJKL-MNOP"],
+  "metadata": {
+    "remaining": 10
+  }
+}
+```
+
+## Passkeys
+
+Lister :
+
+```txt
+GET /security/passkeys
+Authorization: Bearer <token>
+```
+
+Ajouter :
+
+```txt
+POST /security/passkeys
+Authorization: Bearer <token>
+```
+
+Body MVP :
+
+```json
+{
+  "credentialId": "...",
+  "name": "MacBook Pro",
+  "publicKey": "...",
+  "counter": 0,
+  "transports": ["internal"]
+}
+```
+
+Supprimer :
+
+```txt
+DELETE /security/passkeys/:id
+Authorization: Bearer <token>
+```
+
+Foundation Core stocke les passkeys et expose un port injectable pour verifier les assertions WebAuthn.
 
 ## Events
 

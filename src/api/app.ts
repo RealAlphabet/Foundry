@@ -4,6 +4,7 @@ import {
   createAuthRoutes,
   createEventRoutes,
   createOAuthRoutes,
+  createSecurityRoutes,
   createSessionRoutes,
   createTotpRoutes,
   type ApiDependencies
@@ -18,6 +19,7 @@ export function createApp(deps: ApiDependencies): Express {
   app.use("/sessions", createSessionRoutes(deps));
   app.use("/oauth", createOAuthRoutes(deps));
   app.use("/totp", createTotpRoutes(deps));
+  app.use("/security", createSecurityRoutes(deps));
   app.use("/events", createEventRoutes(deps));
   app.use(errorMiddleware);
 

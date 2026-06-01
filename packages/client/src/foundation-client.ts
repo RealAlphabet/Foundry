@@ -1,6 +1,7 @@
 import { AuthClient } from "./auth-client.js";
 import { FoundationHttpClient } from "./http.js";
 import { OAuthClient } from "./oauth-client.js";
+import { SecurityClient } from "./security-client.js";
 import { SessionsClient } from "./sessions-client.js";
 import type { FoundationClientOptions } from "./types.js";
 
@@ -8,6 +9,7 @@ export class FoundationClient {
   readonly auth: AuthClient;
   readonly oauth: OAuthClient;
   readonly sessions: SessionsClient;
+  readonly security: SecurityClient;
 
   private readonly http: FoundationHttpClient;
 
@@ -16,6 +18,7 @@ export class FoundationClient {
     this.auth = new AuthClient(this.http);
     this.oauth = new OAuthClient(this.http);
     this.sessions = new SessionsClient(this.http);
+    this.security = new SecurityClient(this.http);
   }
 
   setToken(token: string | undefined): void {

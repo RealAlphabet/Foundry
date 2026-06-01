@@ -77,6 +77,7 @@ export interface CompleteChallengeInput {
   token?: string;
   provider?: string;
   name?: string;
+  payload?: unknown;
 }
 
 export interface CompleteChallengeCompletedResponse {
@@ -100,4 +101,30 @@ export interface OAuthConnection {
   providerUserId: string;
   scopes: string[];
   createdAt: string;
+}
+
+export interface BackupCodeMetadata {
+  remaining: number;
+  createdAt?: string;
+  lastUsedAt?: string;
+}
+
+export interface RegenerateBackupCodesResponse {
+  codes: string[];
+  metadata: BackupCodeMetadata;
+}
+
+export interface PublicPasskey {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface RegisterPasskeyInput {
+  credentialId: string;
+  name: string;
+  publicKey: string;
+  counter?: number;
+  transports?: string[];
 }

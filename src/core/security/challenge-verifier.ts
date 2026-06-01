@@ -1,4 +1,5 @@
 import type { AuthFlow } from "./auth-flow.js";
+import type { BackupCodeService, PasskeyService, TotpService } from "../services/index.js";
 import type { CaptchaProvider } from "./captcha.js";
 import type { CompleteSecurityChallengeInput } from "./security-service.js";
 import type { SecurityChallenge, SecurityContext } from "./security-types.js";
@@ -62,5 +63,46 @@ export class CaptchaChallengeVerifier implements ChallengeVerifier {
     }
 
     return provider.verify(input.token, context);
+  }
+}
+
+export class TotpChallengeVerifier implements ChallengeVerifier {
+  readonly type = "totp";
+
+  constructor(private readonly totp: TotpService) {}
+
+  async verify(input: CompleteSecurityChallengeInput, flow: AuthFlow): Promise<boolean> {
+    const userId = input.userId ?? flow.context.userId ?? flow.context.actorId;
+    if (!userId || !input.token) return false;
+    return this.totp.verify(userId, input.token);
+  }
+}
+
+export class BackupCodeChallengeVerifier implements ChallengeVerifier {
+  readonly type = "backup_code";
+
+  constructor(private readonly backupCodes: BackupCodeService) {}
+
+  async verify(input: CompleteSecurityChallengeInput, flow: AuthFlow): Promise<boolean> {
+    if (!input.token) return false;
+    const userId = input.userId ?? flow.context.userId ?? flow.context.actorId;
+    const consumedUserId = await this.backupCodes.verifyAndConsume(input.token);
+    return Boolean(consumedUserId && (!userId || consumedUserId === userId));
+  }
+}
+
+export class PasskeyChallengeVerifier implements ChallengeVerifier {
+  readonly type = "passkey";
+
+  constructor(private readonly passkeys: PasskeyService) {}
+
+  async verify(input: CompleteSecurityChallengeInput): Promise<boolean> {
+    const payload = input.payload as { credentialId?: string } | undefined;
+    if (!payload?.credentialId) return false;
+    const userId = await this.passkeys.verifyAssertion({
+      credentialId: payload.credentialId,
+      payload
+    });
+    return Boolean(userId);
   }
 }

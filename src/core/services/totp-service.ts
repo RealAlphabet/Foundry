@@ -1,4 +1,4 @@
-import type { TotpSecretRepository } from "../repositories/index.js";
+import type { BackupCodeRepository, PasskeyRepository, TotpSecretRepository } from "../repositories/index.js";
 import type { EntityId } from "../types/index.js";
 import { UnauthorizedError } from "./errors.js";
 import type { EventBus } from "./event-bus.js";
@@ -9,7 +9,9 @@ export class TotpService {
     private readonly secrets: TotpSecretRepository,
     private readonly provider: TotpProvider,
     private readonly cipher: SecretCipher,
-    private readonly events: EventBus
+    private readonly events: EventBus,
+    private readonly passkeys?: PasskeyRepository,
+    private readonly backupCodes?: BackupCodeRepository
   ) {}
 
   async startSetup(userId: EntityId, label: string): Promise<{ otpauthUrl: string; secret: string }> {
@@ -30,7 +32,19 @@ export class TotpService {
   }
 
   async disable(userId: EntityId): Promise<void> {
+    if (this.passkeys && (await this.passkeys.countByUserId(userId)) > 0) {
+      throw new UnauthorizedError("Remove passkeys before disabling TOTP");
+    }
+
+    if (this.backupCodes && (await this.backupCodes.countActiveByUserId(userId)) > 0) {
+      throw new UnauthorizedError("Revoke backup codes before disabling TOTP");
+    }
+
     await this.secrets.delete(userId);
     await this.events.emit("totp.disabled", { userId }, { actorId: userId });
+  }
+
+  async isEnabled(userId: EntityId): Promise<boolean> {
+    return Boolean(await this.secrets.findByUserId(userId));
   }
 }

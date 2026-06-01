@@ -195,3 +195,31 @@ Les erreurs HTTP Foundation Core ont cette forme :
 ```
 
 Le SDK transforme les reponses non-2xx en `Error`. L'application peut afficher `error.message`.
+
+## Backup codes et passkeys
+
+Backup codes :
+
+```ts
+const metadata = await foundation.security.backupCodes.metadata();
+const regenerated = await foundation.security.backupCodes.regenerate();
+```
+
+Les codes de `regenerated.codes` sont affichables une seule fois.
+
+Passkeys :
+
+```ts
+const passkeys = await foundation.security.passkeys.list();
+
+await foundation.security.passkeys.register({
+  credentialId: "...",
+  name: "MacBook Pro",
+  publicKey: "...",
+  transports: ["internal"]
+});
+
+await foundation.security.passkeys.delete(passkeyId);
+```
+
+La verification WebAuthn concrete est fournie par un `PasskeyAssertionVerifier` cote serveur.

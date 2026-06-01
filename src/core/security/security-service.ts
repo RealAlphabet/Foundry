@@ -3,6 +3,7 @@ import { SystemClock } from "../services/ports.js";
 import type { AuthFlow, AuthFlowManager } from "./auth-flow.js";
 import type { CaptchaProvider } from "./captcha.js";
 import { FlowCoordinator } from "./flow-coordinator.js";
+import type { ChallengeVerifier, ChallengeVerifierRegistry } from "./challenge-verifier.js";
 import type {
   SecurityAction,
   SecurityContext,
@@ -21,6 +22,7 @@ export interface CompleteSecurityChallengeInput extends SecurityContextInput {
   token?: string;
   provider?: string;
   name?: string;
+  payload?: unknown;
 }
 
 export type CompleteSecurityChallengeResult =
@@ -40,13 +42,17 @@ export class SecurityService {
     private readonly clock: Clock = new SystemClock(),
     private readonly challengeTtlMs = DEFAULT_CHALLENGE_TTL_MS,
     flowManager?: AuthFlowManager,
-    captchaProviders: CaptchaProvider[] = []
+    captchaProviders: CaptchaProvider[] = [],
+    challengeVerifiers?: ChallengeVerifier[] | ChallengeVerifierRegistry
   ) {
     this.flowCoordinator = new FlowCoordinator({
       flowManager,
       captchaProviders,
       clock,
-      challengeTtlMs
+      challengeTtlMs,
+      ...(Array.isArray(challengeVerifiers)
+        ? { additionalChallengeVerifiers: challengeVerifiers }
+        : { challengeVerifiers })
     });
   }
 

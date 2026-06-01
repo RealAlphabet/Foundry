@@ -22,7 +22,8 @@ const completeChallengeSchema = z.object({
   type: z.enum(["captcha", "totp", "backup_code", "passkey", "custom"]),
   token: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
-  name: z.string().min(1).optional()
+  name: z.string().min(1).optional(),
+  payload: z.unknown().optional()
 });
 
 export class AuthController {
@@ -54,6 +55,7 @@ export class AuthController {
       token: body.token,
       provider: body.provider,
       name: body.name,
+      payload: body.payload,
       ...getRequestContext(req)
     });
 

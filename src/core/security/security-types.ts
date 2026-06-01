@@ -89,6 +89,7 @@ export interface SecurityContextInput extends RequestContext {
   sessionId?: string;
   userId?: string;
   email?: string;
+  payload?: unknown;
   metadata?: Record<string, unknown>;
 }
 

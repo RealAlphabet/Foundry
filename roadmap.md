@@ -269,50 +269,95 @@ Puis fournir :
 
 Ainsi le coeur ne depend pas obligatoirement de `zxcvbn`, mais le developpeur peut l'utiliser.
 
-## Prochaines etapes recommandees
+## Les 8 etapes d'implementation
 
-### 1. SQLiteAuthFlowManager
+### 1. Persistance des flows - implemente
 
-Le flow manager actuel est en memoire.
+Ajouter `SQLiteAuthFlowManager`.
 
-C'est suffisant pour :
+Objectif :
 
-- developpement ;
-- tests ;
-- exemple local.
+- ne plus perdre les flows au redemarrage ;
+- supporter plusieurs instances avec un stockage partage ;
+- permettre expiration, completion et consommation de flows de maniere durable.
 
-Mais pas pour :
+### 2. Persistance des rate limits - implemente
 
-- production ;
-- plusieurs instances serveur ;
-- redemarrage de process ;
-- audit minimal.
+Ajouter `SQLiteRateLimitStore`.
 
-Il faut ajouter :
+Objectif :
 
-```txt
-src/infrastructure/sqlite/sqlite-auth-flow-manager.ts
-```
+- eviter que les limites soient seulement en memoire ;
+- permettre des buckets globaux, par compte, par IP et par flow ;
+- garder `consumeMany` pour evaluer plusieurs buckets ensemble.
 
-avec une table :
+### 3. Challenge verifiers dedies - implemente
 
-```txt
-auth_flows
-```
+`completeChallenge` reste generique.
 
-### 2. ChallengeVerifier registry
+Mais la verification interne doit etre specialisee :
 
-Introduire :
+- captcha -> provider captcha ;
+- TOTP -> `TotpService` ;
+- backup code -> service backup code, avec consommation unique ;
+- passkey -> verifier WebAuthn injectable ;
+- custom -> verifier fourni par le developpeur.
 
-```ts
-ChallengeVerifierRegistry
-```
+### 4. Backup codes - implemente MVP
 
-pour que `completeChallenge` reste generique mais delegue proprement selon le type.
+Regles :
 
-### 3. Flow concurrency check
+- TOTP actif requis ;
+- codes visibles une seule fois ;
+- stockage hashe ;
+- consommation unique ;
+- regeneration invalide les anciens ;
+- regeneration protegee par policies.
 
-La concurrence de flows doit rester un check composable, pas une configuration rigide.
+### 5. Passkeys - implemente MVP extensible
+
+Regles :
+
+- TOTP actif requis pour ajouter une passkey ;
+- challenge TOTP recent gere par policy ;
+- passkey suffisante comme login complet ;
+- listing / rename / delete ;
+- TOTP non desactivable tant que des passkeys existent.
+
+### 6. TOTP lifecycle - implemente MVP
+
+Ajouter :
+
+- etat TOTP ;
+- desactivation refusee si passkeys ou backup codes actifs ;
+- verifiers TOTP pour challenges.
+
+### 7. Presets DX - implemente
+
+Fournir des presets reutilisables :
+
+- rate limit auth global ;
+- rate limit login par compte ;
+- rate limit completion par flow ;
+- concurrence login a 5 flows actifs ;
+- captcha Turnstile.
+
+Le developpeur peut utiliser les presets ou composer ses propres checks.
+
+### 8. Tests et documentation - implemente MVP
+
+Ajouter :
+
+- tests de flow expire / consomme / mauvaise action ;
+- tests rate limit shared buckets ;
+- tests password policy ;
+- docs API et exemples a jour.
+
+## Details techniques retenus
+
+### Flow concurrency check
+
+La concurrence de flows reste un check composable, pas une configuration rigide.
 
 ```ts
 const loginFlowConcurrency = new FlowConcurrencyCheck({
@@ -322,67 +367,11 @@ const loginFlowConcurrency = new FlowConcurrencyCheck({
 });
 ```
 
-Puis :
+Le developpeur peut partager librement les memes limites et checks entre plusieurs flows.
 
-```ts
-"auth.login.password": [
-  globalAuthLimit,
-  accountLoginLimit,
-  loginFlowConcurrency,
-  captchaCheck
-]
-```
-
-Ainsi le developpeur peut partager librement les memes limites et checks entre plusieurs flows.
-
-### 4. RateLimitStore persistant
+### RateLimitStore persistant
 
 Ajouter :
 
 - `SQLiteRateLimitStore` pour MVP ;
 - `RedisRateLimitStore` plus tard.
-
-### 5. Backup codes
-
-Regles :
-
-- disponibles seulement si TOTP actif ;
-- visibles une seule fois ;
-- stockes hashes ;
-- consommables une seule fois ;
-- regeneration invalide les anciens ;
-- regeneration exige challenge fort recent.
-
-### 6. Passkeys
-
-Regles :
-
-- TOTP actif requis pour ajouter une passkey ;
-- challenge TOTP recent requis ;
-- passkey suffisante comme login complet ;
-- listing / rename / delete des passkeys ;
-- TOTP non desactivable tant que passkeys ou backup codes actifs existent.
-
-### 7. Tests de securite
-
-Ajouter des tests pour :
-
-- captcha non complete ;
-- flow expire ;
-- flow consomme ;
-- flow avec mauvais email ;
-- flow avec mauvaise action ;
-- trop de tentatives de completion ;
-- ancien flow remplace / reutilise ;
-- rate limit creation flow ;
-- password policy refusee.
-
-## Priorite proposee
-
-1. SQLiteAuthFlowManager
-2. ChallengeVerifierRegistry
-3. Flow concurrency policy
-4. SQLiteRateLimitStore
-5. Backup codes
-6. Passkeys
-7. Zxcvbn optionnel

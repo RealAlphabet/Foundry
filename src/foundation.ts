@@ -6,12 +6,18 @@ import {
   PersistentEventBus,
   SystemClock,
   TotpService,
+  BackupCodeService,
   NotificationService,
+  PasskeyService,
   SecurityPolicyRegistry,
   SecurityService,
   SimplePasswordPolicy,
+  BackupCodeChallengeVerifier,
+  PasskeyChallengeVerifier,
+  TotpChallengeVerifier,
   type AuthFlowManager,
   type CaptchaProvider,
+  type PasskeyAssertionVerifier,
   type PasswordPolicy,
   type SecurityPolicyMap,
   type SimplePasswordPolicyOptions
@@ -29,10 +35,14 @@ import {
 } from "./infrastructure/oauth/index.js";
 import {
   SQLiteConnection,
+  SQLiteAuthFlowManager,
+  SQLiteBackupCodeRepository,
   SQLiteEventRepository,
   SQLiteNotificationRepository,
   SQLiteOAuthConnectionRepository,
   SQLitePasswordCredentialRepository,
+  SQLitePasskeyRepository,
+  SQLiteRateLimitStore,
   SQLiteSessionRepository,
   SQLiteTotpSecretRepository,
   SQLiteUserRepository
@@ -48,6 +58,9 @@ export interface FoundationCoreOptions {
     flowManager?: AuthFlowManager;
     captchaProviders?: CaptchaProvider[];
     challengeTtlMs?: number;
+  };
+  passkeys?: {
+    assertionVerifier?: PasskeyAssertionVerifier;
   };
   passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
   oauth?: {
@@ -65,17 +78,46 @@ export function createFoundationCore(options: FoundationCoreOptions) {
   const oauthConnections = new SQLiteOAuthConnectionRepository(sqlite.db);
   const totpSecrets = new SQLiteTotpSecretRepository(sqlite.db);
   const notifications = new SQLiteNotificationRepository(sqlite.db);
+  const authFlows = new SQLiteAuthFlowManager(sqlite.db);
+  const rateLimits = new SQLiteRateLimitStore(sqlite.db);
+  const backupCodes = new SQLiteBackupCodeRepository(sqlite.db);
+  const passkeys = new SQLitePasskeyRepository(sqlite.db);
 
   const eventBus = new PersistentEventBus(events);
   const cipher = new AesGcmSecretCipher(options.encryptionKey);
+  const totp = new TotpService(
+    totpSecrets,
+    new OtplibTotpProvider(),
+    cipher,
+    eventBus,
+    passkeys,
+    backupCodes
+  );
+  const backupCodeService = new BackupCodeService(
+    backupCodes,
+    totpSecrets,
+    new NodeTokenService(),
+    eventBus
+  );
+  const passkeyService = new PasskeyService(
+    passkeys,
+    totpSecrets,
+    eventBus,
+    options.passkeys?.assertionVerifier
+  );
   const security =
     options.security?.service ??
     new SecurityService(
       options.security?.registry ?? new SecurityPolicyRegistry(options.security?.policies),
       new SystemClock(),
       options.security?.challengeTtlMs,
-      options.security?.flowManager,
-      options.security?.captchaProviders
+      options.security?.flowManager ?? authFlows,
+      options.security?.captchaProviders,
+      [
+        new TotpChallengeVerifier(totp),
+        new BackupCodeChallengeVerifier(backupCodeService),
+        new PasskeyChallengeVerifier(passkeyService)
+      ]
     );
   const passwordPolicy =
     options.passwordPolicy && "validate" in options.passwordPolicy
@@ -102,9 +144,15 @@ export function createFoundationCore(options: FoundationCoreOptions) {
   }
 
   const oauth = new OAuthService(registry, oauthConnections, cipher, eventBus);
-  const totp = new TotpService(totpSecrets, new OtplibTotpProvider(), cipher, eventBus);
   const notificationService = new NotificationService(notifications);
-  const app = createApp({ auth, oauth, totp, events });
+  const app = createApp({
+    auth,
+    oauth,
+    totp,
+    events,
+    backupCodes: backupCodeService,
+    passkeys: passkeyService
+  });
 
   return {
     app,
@@ -116,12 +164,18 @@ export function createFoundationCore(options: FoundationCoreOptions) {
       events,
       oauthConnections,
       totpSecrets,
-      notifications
+      notifications,
+      authFlows,
+      rateLimits,
+      backupCodes,
+      passkeys
     },
     services: {
       auth,
       oauth,
       totp,
+      backupCodes: backupCodeService,
+      passkeys: passkeyService,
       notifications: notificationService,
       events: eventBus,
       security

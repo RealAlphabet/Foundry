@@ -3,7 +3,8 @@ import { SystemClock } from "../services/ports.js";
 import type { AuthFlow, AuthFlowManager } from "./auth-flow.js";
 import {
   CaptchaChallengeVerifier,
-  ChallengeVerifierRegistry
+  ChallengeVerifierRegistry,
+  type ChallengeVerifier
 } from "./challenge-verifier.js";
 import { MemoryAuthFlowManager } from "./memory-auth-flow-manager.js";
 import type { CaptchaProvider } from "./captcha.js";
@@ -17,6 +18,7 @@ import type { SecurityAction, SecurityChallenge, SecurityContext } from "./secur
 export interface FlowCoordinatorOptions {
   flowManager?: AuthFlowManager;
   challengeVerifiers?: ChallengeVerifierRegistry;
+  additionalChallengeVerifiers?: ChallengeVerifier[];
   captchaProviders?: CaptchaProvider[];
   clock?: Clock;
   challengeTtlMs?: number;
@@ -37,7 +39,8 @@ export class FlowCoordinator {
     this.challengeVerifiers =
       options.challengeVerifiers ??
       new ChallengeVerifierRegistry([
-        new CaptchaChallengeVerifier(options.captchaProviders ?? [])
+        new CaptchaChallengeVerifier(options.captchaProviders ?? []),
+        ...(options.additionalChallengeVerifiers ?? [])
       ]);
   }
 

@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc -b",
     "dev": "tsx src/server.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc -b --pretty",
     "lint": "tsc -b --pretty"
   },
