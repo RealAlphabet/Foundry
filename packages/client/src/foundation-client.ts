@@ -1,0 +1,28 @@
+import { AuthClient } from "./auth-client.js";
+import { FoundationHttpClient } from "./http.js";
+import { OAuthClient } from "./oauth-client.js";
+import { SessionsClient } from "./sessions-client.js";
+import type { FoundationClientOptions } from "./types.js";
+
+export class FoundationClient {
+  readonly auth: AuthClient;
+  readonly oauth: OAuthClient;
+  readonly sessions: SessionsClient;
+
+  private readonly http: FoundationHttpClient;
+
+  constructor(options: FoundationClientOptions) {
+    this.http = new FoundationHttpClient(options);
+    this.auth = new AuthClient(this.http);
+    this.oauth = new OAuthClient(this.http);
+    this.sessions = new SessionsClient(this.http);
+  }
+
+  setToken(token: string | undefined): void {
+    this.http.setToken(token);
+  }
+
+  getToken(): string | undefined {
+    return this.http.getToken();
+  }
+}

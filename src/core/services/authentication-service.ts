@@ -1,0 +1,148 @@
+import type {
+  PasswordCredentialRepository,
+  SessionRepository,
+  UserRepository
+} from "../repositories/index.js";
+import type {
+  AuthenticatedPrincipal,
+  PublicSession,
+  RequestContext,
+  User
+} from "../types/index.js";
+import { toPublicSession } from "../types/session.js";
+import { ConflictError, NotFoundError, UnauthorizedError } from "./errors.js";
+import type { EventBus } from "./event-bus.js";
+import type { Clock, PasswordHasher, TokenService } from "./ports.js";
+
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+
+export interface RegisterInput {
+  email: string;
+  username: string;
+  displayName: string;
+  password: string;
+  avatarUrl?: string;
+  context?: RequestContext;
+}
+
+export interface LoginInput {
+  email: string;
+  password: string;
+  context?: RequestContext;
+}
+
+export interface AuthResult {
+  user: User;
+  session: PublicSession;
+  token: string;
+}
+
+export class AuthenticationService {
+  constructor(
+    private readonly users: UserRepository,
+    private readonly credentials: PasswordCredentialRepository,
+    private readonly sessions: SessionRepository,
+    private readonly passwords: PasswordHasher,
+    private readonly tokens: TokenService,
+    private readonly events: EventBus,
+    private readonly clock: Clock
+  ) {}
+
+  async register(input: RegisterInput): Promise<AuthResult> {
+    if (await this.users.findByEmail(input.email)) {
+      throw new ConflictError("Email already registered");
+    }
+
+    if (await this.users.findByUsername(input.username)) {
+      throw new ConflictError("Username already registered");
+    }
+
+    const user = await this.users.create({
+      email: input.email,
+      username: input.username,
+      displayName: input.displayName,
+      avatarUrl: input.avatarUrl
+    });
+    const passwordHash = await this.passwords.hash(input.password);
+    await this.credentials.create(user.id, passwordHash);
+    await this.events.emit("user.created", { userId: user.id }, { actorId: user.id });
+
+    return this.createSession(user, input.context);
+  }
+
+  async login(input: LoginInput): Promise<AuthResult> {
+    const user = await this.users.findByEmail(input.email);
+    if (!user) {
+      throw new UnauthorizedError("Invalid credentials");
+    }
+
+    const credential = await this.credentials.findByUserId(user.id);
+    const valid = credential
+      ? await this.passwords.verify(credential.passwordHash, input.password)
+      : false;
+
+    if (!valid) {
+      throw new UnauthorizedError("Invalid credentials");
+    }
+
+    return this.createSession(user, input.context);
+  }
+
+  async authenticate(token: string): Promise<AuthenticatedPrincipal> {
+    const tokenHash = await this.tokens.hash(token);
+    const session = await this.sessions.findByTokenHash(tokenHash);
+    const now = this.clock.now().toISOString();
+
+    if (!session || session.revokedAt || session.expiresAt <= now) {
+      throw new UnauthorizedError();
+    }
+
+    const user = await this.users.findById(session.userId);
+    if (!user) {
+      throw new UnauthorizedError();
+    }
+
+    return { user, session };
+  }
+
+  async logout(sessionId: string): Promise<PublicSession> {
+    const session = await this.sessions.revoke(sessionId, this.clock.now().toISOString());
+    await this.events.emit("session.revoked", { sessionId }, { actorId: session.userId });
+    return toPublicSession(session);
+  }
+
+  async listSessions(userId: string): Promise<PublicSession[]> {
+    const sessions = await this.sessions.listByUserId(userId);
+    return sessions.map(toPublicSession);
+  }
+
+  async revokeSession(actorId: string, sessionId: string): Promise<PublicSession> {
+    const current = await this.sessions.findById(sessionId);
+    if (!current || current.userId !== actorId) {
+      throw new NotFoundError("Session not found");
+    }
+
+    const session = await this.sessions.revoke(sessionId, this.clock.now().toISOString());
+    await this.events.emit("session.revoked", { sessionId }, { actorId });
+    return toPublicSession(session);
+  }
+
+  private async createSession(user: User, context?: RequestContext): Promise<AuthResult> {
+    const issued = await this.tokens.issue();
+    const expiresAt = new Date(this.clock.now().getTime() + SESSION_TTL_MS).toISOString();
+    const session = await this.sessions.create({
+      userId: user.id,
+      tokenHash: issued.tokenHash,
+      expiresAt,
+      context
+    });
+
+    await this.events.emit("session.created", { sessionId: session.id }, { actorId: user.id });
+
+    return {
+      user,
+      session: toPublicSession(session),
+      token: issued.token
+    };
+  }
+}

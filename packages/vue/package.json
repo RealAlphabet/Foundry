@@ -1,0 +1,11 @@
+{
+  "name": "@foundation/vue",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/vue/src/index.js",
+  "types": "dist/packages/vue/src/index.d.ts",
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "private": true
+}

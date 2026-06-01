@@ -1,0 +1,8 @@
+{
+  "name": "@foundation/client",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/client/src/index.js",
+  "types": "dist/packages/client/src/index.d.ts",
+  "private": true
+}
