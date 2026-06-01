@@ -16,6 +16,8 @@ export interface RegisterPasskeyInput {
 export interface PasskeyAssertion {
   credentialId: string;
   payload: unknown;
+  expectedChallenge?: string;
+  flowId?: string;
 }
 
 export interface PasskeyAssertionVerifier {

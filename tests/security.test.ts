@@ -6,6 +6,8 @@ import { SQLiteAuthFlowManager } from "../src/infrastructure/sqlite/sqlite-auth-
 import { SQLiteRateLimitStore } from "../src/infrastructure/sqlite/sqlite-rate-limit-store.js";
 import {
   MemoryAuthFlowManager,
+  PasskeyChallengeVerifier,
+  PasskeyService,
   SimplePasswordPolicy,
 } from "../src/index.js";
 import { FlowConcurrencyCheck } from "../src/core/security/flow-concurrency.js";
@@ -148,4 +150,56 @@ test("sqlite rate limit store evaluates shared buckets", async () => {
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.blockedKey, "flow");
   db.close();
+});
+
+test("passkey challenge verifier uses server flow challenge and matching user", async () => {
+  const passkeyService = {
+    async verifyAssertion(assertion: { expectedChallenge?: string }) {
+      assert.equal(assertion.expectedChallenge, "server-generated-challenge");
+      return "user-1";
+    }
+  } as PasskeyService;
+  const verifier = new PasskeyChallengeVerifier(passkeyService);
+
+  const verified = await verifier.verify(
+    {
+      flowId: "flow-1",
+      type: "passkey",
+      payload: {
+        credentialId: "credential-1",
+        expectedChallenge: "client-should-not-win"
+      }
+    },
+    {
+      id: "flow-1",
+      action: "auth.login.password",
+      subjectKey: "login:user-1",
+      status: "pending",
+      challenges: [
+        {
+          type: "passkey",
+          payload: {
+            challenge: "server-generated-challenge"
+          }
+        }
+      ],
+      completedChallenges: [],
+      attempts: 0,
+      maxAttempts: 5,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      context: {
+        userId: "user-1"
+      }
+    },
+    {
+      action: "auth.flow.complete:passkey",
+      userId: "user-1",
+      metadata: {},
+      completedChallenges: [],
+      now: new Date()
+    }
+  );
+
+  assert.equal(verified, true);
 });

@@ -96,13 +96,21 @@ export class PasskeyChallengeVerifier implements ChallengeVerifier {
 
   constructor(private readonly passkeys: PasskeyService) {}
 
-  async verify(input: CompleteSecurityChallengeInput): Promise<boolean> {
+  async verify(input: CompleteSecurityChallengeInput, flow: AuthFlow): Promise<boolean> {
     const payload = input.payload as { credentialId?: string } | undefined;
     if (!payload?.credentialId) return false;
+    const challenge = flow.challenges.find((candidate) => candidate.type === "passkey");
+    const expectedChallenge =
+      challenge && "payload" in challenge
+        ? (challenge.payload as { challenge?: string } | undefined)?.challenge
+        : undefined;
     const userId = await this.passkeys.verifyAssertion({
       credentialId: payload.credentialId,
-      payload
+      payload,
+      expectedChallenge,
+      flowId: flow.id
     });
-    return Boolean(userId);
+    const expectedUserId = input.userId ?? flow.context.userId ?? flow.context.actorId;
+    return Boolean(userId && (!expectedUserId || userId === expectedUserId));
   }
 }

@@ -5,4 +5,5 @@ export * from "./core/security/index.js";
 export * from "./core/services/index.js";
 export * from "./core/types/index.js";
 export * from "./foundation.js";
+export * from "./infrastructure/passkeys/index.js";
 export * from "./infrastructure/security/index.js";

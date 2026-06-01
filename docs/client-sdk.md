@@ -223,3 +223,17 @@ await foundation.security.passkeys.delete(passkeyId);
 ```
 
 La verification WebAuthn concrete est fournie par un `PasskeyAssertionVerifier` cote serveur.
+
+Foundation Core fournit un adapter optionnel :
+
+```ts
+import { SimpleWebAuthnPasskeyAssertionVerifier } from "foundation-core";
+
+const assertionVerifier = new SimpleWebAuthnPasskeyAssertionVerifier({
+  expectedOrigin: "https://app.example.com",
+  expectedRPID: "example.com",
+  requireUserVerification: true
+});
+```
+
+Il utilise `@simplewebauthn/server`, qui reste une peer dependency optionnelle a installer dans le projet consommateur.

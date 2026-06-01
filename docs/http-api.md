@@ -342,6 +342,35 @@ Authorization: Bearer <token>
 
 Foundation Core stocke les passkeys et expose un port injectable pour verifier les assertions WebAuthn.
 
+Avec l'adapter optionnel SimpleWebAuthn :
+
+```ts
+import {
+  SimpleWebAuthnPasskeyAssertionVerifier,
+  createFoundationCore
+} from "foundation-core";
+
+const foundation = createFoundationCore({
+  databasePath: "foundation.sqlite",
+  encryptionKey,
+  passkeys: {
+    assertionVerifier: new SimpleWebAuthnPasskeyAssertionVerifier({
+      expectedOrigin: "https://app.example.com",
+      expectedRPID: "example.com",
+      requireUserVerification: true
+    })
+  }
+});
+```
+
+Installez le peer optionnel dans votre projet :
+
+```bash
+npm install @simplewebauthn/server
+```
+
+Le verifier est appele uniquement pendant `completeChallenge`. Les checks de securite comme rate limit, captcha ou concurrence de flow restent executes avant la verification WebAuthn.
+
 ## Events
 
 Lister les evenements :

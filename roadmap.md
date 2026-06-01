@@ -324,6 +324,8 @@ Regles :
 - listing / rename / delete ;
 - TOTP non desactivable tant que des passkeys existent.
 
+L'adapter `SimpleWebAuthnPasskeyAssertionVerifier` est fourni. Il charge `@simplewebauthn/server` comme peer dependency optionnelle et ne bypass pas les checks Foundation Core : il est appele uniquement dans `completeChallenge`, apres les policies de completion du flow.
+
 ### 6. TOTP lifecycle - implemente MVP
 
 Ajouter :
