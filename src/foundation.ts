@@ -6,7 +6,10 @@ import {
   PersistentEventBus,
   SystemClock,
   TotpService,
-  NotificationService
+  NotificationService,
+  SecurityPolicyRegistry,
+  SecurityService,
+  type SecurityPolicyMap
 } from "./core/services/index.js";
 import {
   AesGcmSecretCipher,
@@ -33,6 +36,12 @@ import {
 export interface FoundationCoreOptions {
   databasePath: string;
   encryptionKey: Buffer;
+  security?: {
+    policies?: SecurityPolicyMap;
+    registry?: SecurityPolicyRegistry;
+    service?: SecurityService;
+    challengeTtlMs?: number;
+  };
   oauth?: {
     google?: OAuthClientConfig;
     discord?: OAuthClientConfig;
@@ -51,6 +60,13 @@ export function createFoundationCore(options: FoundationCoreOptions) {
 
   const eventBus = new PersistentEventBus(events);
   const cipher = new AesGcmSecretCipher(options.encryptionKey);
+  const security =
+    options.security?.service ??
+    new SecurityService(
+      options.security?.registry ?? new SecurityPolicyRegistry(options.security?.policies),
+      new SystemClock(),
+      options.security?.challengeTtlMs
+    );
   const auth = new AuthenticationService(
     users,
     credentials,
@@ -58,7 +74,8 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     new Argon2PasswordHasher(),
     new NodeTokenService(),
     eventBus,
-    new SystemClock()
+    new SystemClock(),
+    security
   );
 
   const registry = new OAuthProviderRegistry();
@@ -91,7 +108,8 @@ export function createFoundationCore(options: FoundationCoreOptions) {
       oauth,
       totp,
       notifications: notificationService,
-      events: eventBus
+      events: eventBus,
+      security
     }
   };
 }

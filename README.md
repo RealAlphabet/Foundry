@@ -59,6 +59,9 @@ Les controllers Express deleguent aux services. Les services utilisent uniquemen
 - [SDK client](docs/client-sdk.md)
 - [API HTTP](docs/http-api.md)
 - [Exploitation et securite](docs/operations.md)
+- [Security flows](docs/security-flows.md)
+- [Passkeys](docs/passkeys.md)
+- [Rate limit et captcha](docs/rate-limit-and-captcha.md)
 
 ## API MVP
 
@@ -91,5 +94,9 @@ await client.auth.register({
   password: "correct horse battery staple"
 });
 
-const me = await client.auth.me();
+const result = await client.auth.login("ada@example.com", "correct horse battery staple");
+
+if (result.status === "authenticated") {
+  const me = await client.auth.me();
+}
 ```

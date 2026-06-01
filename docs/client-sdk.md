@@ -32,9 +32,11 @@ const result = await foundation.auth.register({
   password: "correct horse battery staple"
 });
 
-console.log(result.user);
-console.log(result.session);
-console.log(result.token);
+if (result.status === "authenticated") {
+  console.log(result.user);
+  console.log(result.session);
+  console.log(result.token);
+}
 ```
 
 Le SDK conserve le token en memoire apres `register`.
@@ -47,7 +49,17 @@ const result = await foundation.auth.login(
   "correct horse battery staple"
 );
 
-localStorage.setItem("foundation_token", result.token);
+if (result.status === "authenticated") {
+  localStorage.setItem("foundation_token", result.token);
+}
+
+if (result.status === "challenge_required") {
+  console.log(result.flowId, result.challenges);
+}
+
+if (result.status === "blocked") {
+  console.log(result.reason, result.retryAfterSeconds);
+}
 ```
 
 Le SDK conserve aussi le token en memoire apres `login`.

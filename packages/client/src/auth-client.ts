@@ -1,5 +1,5 @@
 import type { FoundationHttpClient } from "./http.js";
-import type { AuthResponse, ClientSession, ClientUser } from "./types.js";
+import type { AuthFlowResponse, AuthResponse, ClientSession, ClientUser } from "./types.js";
 
 export class AuthClient {
   constructor(private readonly http: FoundationHttpClient) {}
@@ -10,21 +10,21 @@ export class AuthClient {
     displayName: string;
     password: string;
     avatarUrl?: string;
-  }): Promise<AuthResponse> {
-    const response = await this.http.request<AuthResponse>("/auth/register", {
+  }): Promise<AuthFlowResponse> {
+    const response = await this.http.request<AuthFlowResponse>("/auth/register", {
       method: "POST",
       body: JSON.stringify(input)
     });
-    this.http.setToken(response.token);
+    this.setTokenIfAuthenticated(response);
     return response;
   }
 
-  async login(email: string, password: string): Promise<AuthResponse> {
-    const response = await this.http.request<AuthResponse>("/auth/login", {
+  async login(email: string, password: string): Promise<AuthFlowResponse> {
+    const response = await this.http.request<AuthFlowResponse>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password })
     });
-    this.http.setToken(response.token);
+    this.setTokenIfAuthenticated(response);
     return response;
   }
 
@@ -37,5 +37,11 @@ export class AuthClient {
 
   me(): Promise<{ user: ClientUser; session: ClientSession }> {
     return this.http.request("/auth/me");
+  }
+
+  private setTokenIfAuthenticated(response: AuthFlowResponse): void {
+    if (response.status === "authenticated") {
+      this.http.setToken(response.token);
+    }
   }
 }

@@ -10,6 +10,7 @@ import type {
   User
 } from "../types/index.js";
 import { toPublicSession } from "../types/session.js";
+import { NoopSecurityService, type SecurityFlowInterruption } from "../security/index.js";
 import { ConflictError, NotFoundError, UnauthorizedError } from "./errors.js";
 import type { EventBus } from "./event-bus.js";
 import type { Clock, PasswordHasher, TokenService } from "./ports.js";
@@ -32,10 +33,13 @@ export interface LoginInput {
 }
 
 export interface AuthResult {
+  status: "authenticated";
   user: User;
   session: PublicSession;
   token: string;
 }
+
+export type AuthFlowResult = AuthResult | SecurityFlowInterruption;
 
 export class AuthenticationService {
   constructor(
@@ -45,10 +49,19 @@ export class AuthenticationService {
     private readonly passwords: PasswordHasher,
     private readonly tokens: TokenService,
     private readonly events: EventBus,
-    private readonly clock: Clock
+    private readonly clock: Clock,
+    private readonly security: Pick<NoopSecurityService, "interruptIfNeeded"> = new NoopSecurityService()
   ) {}
 
-  async register(input: RegisterInput): Promise<AuthResult> {
+  async register(input: RegisterInput): Promise<AuthFlowResult> {
+    const interruption = await this.security.interruptIfNeeded("auth.register", {
+      email: input.email,
+      ...input.context
+    });
+    if (interruption) {
+      return interruption;
+    }
+
     if (await this.users.findByEmail(input.email)) {
       throw new ConflictError("Email already registered");
     }
@@ -70,7 +83,15 @@ export class AuthenticationService {
     return this.createSession(user, input.context);
   }
 
-  async login(input: LoginInput): Promise<AuthResult> {
+  async login(input: LoginInput): Promise<AuthFlowResult> {
+    const interruption = await this.security.interruptIfNeeded("auth.login.password", {
+      email: input.email,
+      ...input.context
+    });
+    if (interruption) {
+      return interruption;
+    }
+
     const user = await this.users.findByEmail(input.email);
     if (!user) {
       throw new UnauthorizedError("Invalid credentials");
@@ -117,6 +138,18 @@ export class AuthenticationService {
   }
 
   async revokeSession(actorId: string, sessionId: string): Promise<PublicSession> {
+    const interruption = await this.security.interruptIfNeeded("auth.session.revoke", {
+      actorId,
+      sessionId
+    });
+    if (interruption) {
+      throw new UnauthorizedError(
+        interruption.status === "blocked"
+          ? interruption.message ?? "Security policy blocked the request"
+          : "Security challenge required"
+      );
+    }
+
     const current = await this.sessions.findById(sessionId);
     if (!current || current.userId !== actorId) {
       throw new NotFoundError("Session not found");
@@ -140,6 +173,7 @@ export class AuthenticationService {
     await this.events.emit("session.created", { sessionId: session.id }, { actorId: user.id });
 
     return {
+      status: "authenticated",
       user,
       session: toPublicSession(session),
       token: issued.token

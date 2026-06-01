@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
-import type { AuthenticationService } from "../../core/services/index.js";
+import type { AuthenticationService, AuthFlowResult } from "../../core/services/index.js";
 import { getRequestContext } from "../request-context.js";
 
 const registerSchema = z.object({
@@ -25,7 +25,7 @@ export class AuthController {
       ...body,
       context: getRequestContext(req)
     });
-    res.status(201).json(result);
+    sendAuthFlowResult(res, result, 201);
   };
 
   login = async (req: Request, res: Response): Promise<void> => {
@@ -34,7 +34,7 @@ export class AuthController {
       ...body,
       context: getRequestContext(req)
     });
-    res.json(result);
+    sendAuthFlowResult(res, result);
   };
 
   logout = async (req: Request, res: Response): Promise<void> => {
@@ -48,4 +48,22 @@ export class AuthController {
       session: req.session
     });
   };
+}
+
+function sendAuthFlowResult(
+  res: Response,
+  result: AuthFlowResult,
+  authenticatedStatus = 200
+): void {
+  if (result.status === "authenticated") {
+    res.status(authenticatedStatus).json(result);
+    return;
+  }
+
+  if (result.status === "blocked") {
+    res.status(result.reason === "rate_limited" ? 429 : 403).json(result);
+    return;
+  }
+
+  res.status(202).json(result);
 }

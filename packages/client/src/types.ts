@@ -25,10 +25,52 @@ export interface ClientSession {
 }
 
 export interface AuthResponse {
+  status: "authenticated";
   user: ClientUser;
   session: ClientSession;
   token: string;
 }
+
+export type SecurityChallenge =
+  | {
+      type: "captcha";
+      provider: string;
+      siteKey?: string;
+      payload?: Record<string, unknown>;
+    }
+  | {
+      type: "totp";
+      payload?: Record<string, unknown>;
+    }
+  | {
+      type: "backup_code";
+      payload?: Record<string, unknown>;
+    }
+  | {
+      type: "passkey";
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: "custom";
+      name: string;
+      payload?: Record<string, unknown>;
+    };
+
+export interface ChallengeRequiredResponse {
+  status: "challenge_required";
+  flowId: string;
+  challenges: SecurityChallenge[];
+  expiresAt: string;
+}
+
+export interface BlockedResponse {
+  status: "blocked";
+  reason: string;
+  message?: string;
+  retryAfterSeconds?: number;
+}
+
+export type AuthFlowResponse = AuthResponse | ChallengeRequiredResponse | BlockedResponse;
 
 export interface OAuthConnection {
   id: string;

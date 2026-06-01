@@ -47,6 +47,7 @@ Reponse :
 
 ```json
 {
+  "status": "authenticated",
   "user": {
     "id": "uuid",
     "email": "ada@example.com",
@@ -83,6 +84,34 @@ Body :
 ```
 
 Reponse : meme forme que `register`.
+
+Si une policy demande une etape client :
+
+```json
+{
+  "status": "challenge_required",
+  "flowId": "uuid",
+  "challenges": [
+    {
+      "type": "captcha",
+      "provider": "turnstile",
+      "siteKey": "..."
+    }
+  ],
+  "expiresAt": "2026-06-01T18:05:00.000Z"
+}
+```
+
+Si une policy bloque la requete :
+
+```json
+{
+  "status": "blocked",
+  "reason": "rate_limited",
+  "message": "Too many attempts",
+  "retryAfterSeconds": 60
+}
+```
 
 ## Me
 

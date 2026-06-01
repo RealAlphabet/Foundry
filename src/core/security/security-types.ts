@@ -1,0 +1,104 @@
+import type { RequestContext } from "../types/index.js";
+
+export type SecurityAction =
+  | "auth.register"
+  | "auth.login.password"
+  | "auth.session.revoke"
+  | "security.totp.setup"
+  | "security.totp.disable"
+  | "security.passkeys.register"
+  | "security.passkeys.delete"
+  | "security.backupCodes.regenerate"
+  | (string & {});
+
+export type SecurityChallenge =
+  | CaptchaSecurityChallenge
+  | TotpSecurityChallenge
+  | BackupCodeSecurityChallenge
+  | PasskeySecurityChallenge
+  | CustomSecurityChallenge;
+
+export interface CaptchaSecurityChallenge {
+  type: "captcha";
+  provider: string;
+  siteKey?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface TotpSecurityChallenge {
+  type: "totp";
+  payload?: Record<string, unknown>;
+}
+
+export interface BackupCodeSecurityChallenge {
+  type: "backup_code";
+  payload?: Record<string, unknown>;
+}
+
+export interface PasskeySecurityChallenge {
+  type: "passkey";
+  payload: Record<string, unknown>;
+}
+
+export interface CustomSecurityChallenge {
+  type: "custom";
+  name: string;
+  payload?: Record<string, unknown>;
+}
+
+export type SecurityDecision =
+  | { effect: "allow" }
+  | {
+      effect: "deny";
+      reason: string;
+      message?: string;
+      retryAfterSeconds?: number;
+    }
+  | {
+      effect: "challenge";
+      challenge: SecurityChallenge;
+      flowId?: string;
+      expiresAt?: string;
+    };
+
+export interface SecurityContext extends RequestContext {
+  action: SecurityAction;
+  actorId?: string;
+  sessionId?: string;
+  userId?: string;
+  email?: string;
+  metadata: Record<string, unknown>;
+  now: Date;
+}
+
+export interface SecurityContextInput extends RequestContext {
+  actorId?: string;
+  sessionId?: string;
+  userId?: string;
+  email?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SecurityCheck {
+  name: string;
+  evaluate(context: SecurityContext): Promise<SecurityDecision>;
+}
+
+export type SecurityPolicyMap = Partial<Record<SecurityAction, SecurityCheck[]>> &
+  Record<string, SecurityCheck[] | undefined>;
+
+export interface ChallengeRequiredResult {
+  status: "challenge_required";
+  flowId: string;
+  challenges: SecurityChallenge[];
+  expiresAt: string;
+}
+
+export interface BlockedResult {
+  status: "blocked";
+  reason: string;
+  message?: string;
+  retryAfterSeconds?: number;
+}
+
+export type SecurityFlowInterruption = ChallengeRequiredResult | BlockedResult;

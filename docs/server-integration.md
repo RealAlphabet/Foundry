@@ -26,13 +26,53 @@ Dans une API Express existante :
 
 ```ts
 import express from "express";
-import { createFoundationCore, requireAuth } from "foundation-core";
+import {
+  CaptchaCheck,
+  MemoryRateLimitStore,
+  RateLimitCheck,
+  TurnstileCaptchaProvider,
+  createFoundationCore,
+  requireAuth
+} from "foundation-core";
 
 const app = express();
+const rateLimitStore = new MemoryRateLimitStore();
+const turnstile = new TurnstileCaptchaProvider({
+  siteKey: process.env.TURNSTILE_SITE_KEY!,
+  secretKey: process.env.TURNSTILE_SECRET_KEY!
+});
 
 const foundation = createFoundationCore({
   databasePath: process.env.DATABASE_PATH ?? "foundation.sqlite",
   encryptionKey: Buffer.from(process.env.ENCRYPTION_KEY_HEX!, "hex"),
+  security: {
+    policies: {
+      "auth.login.password": [
+        new RateLimitCheck({
+          store: rateLimitStore,
+          capacity: 5,
+          refillPeriodMs: 10 * 60 * 1000,
+          key: (ctx) => [
+            `login:ip:${ctx.ipAddress ?? "unknown"}`,
+            `login:email:${ctx.email ?? "unknown"}`
+          ]
+        }),
+        new CaptchaCheck({
+          provider: turnstile,
+          shouldChallenge: (ctx) =>
+            Number(ctx.metadata.failedAttempts ?? 0) >= 3 ? "challenge" : "allow"
+        })
+      ],
+      "security.backupCodes.regenerate": [
+        new RateLimitCheck({
+          store: rateLimitStore,
+          capacity: 2,
+          refillPeriodMs: 24 * 60 * 60 * 1000,
+          key: (ctx) => `backup-codes:user:${ctx.actorId}`
+        })
+      ]
+    }
+  },
   oauth: {
     google: {
       clientId: process.env.GOOGLE_CLIENT_ID!,

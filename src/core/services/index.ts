@@ -6,3 +6,4 @@ export * from "./oauth-provider-strategy.js";
 export * from "./oauth-service.js";
 export * from "./ports.js";
 export * from "./totp-service.js";
+export * from "../security/index.js";
