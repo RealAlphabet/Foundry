@@ -1,4 +1,7 @@
+export * from "./auth-flow.js";
+export * from "./memory-auth-flow-manager.js";
 export * from "./noop-security-service.js";
+export * from "./password-policy.js";
 export * from "./captcha.js";
 export * from "./rate-limit.js";
 export * from "./security-policy-registry.js";

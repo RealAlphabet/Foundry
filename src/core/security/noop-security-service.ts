@@ -4,6 +4,10 @@ import type {
   SecurityDecision,
   SecurityFlowInterruption
 } from "./security-types.js";
+import type {
+  CompleteSecurityChallengeInput,
+  CompleteSecurityChallengeResult
+} from "./security-service.js";
 
 export class NoopSecurityService {
   async evaluate(
@@ -18,5 +22,15 @@ export class NoopSecurityService {
     _input: SecurityContextInput = {}
   ): Promise<SecurityFlowInterruption | null> {
     return null;
+  }
+
+  async completeChallenge(
+    _input: CompleteSecurityChallengeInput
+  ): Promise<CompleteSecurityChallengeResult> {
+    return {
+      status: "blocked",
+      reason: "security_disabled",
+      message: "Security challenge completion is not enabled"
+    };
   }
 }

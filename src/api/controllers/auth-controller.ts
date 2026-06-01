@@ -1,19 +1,28 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
 import type { AuthenticationService, AuthFlowResult } from "../../core/services/index.js";
-import { getRequestContext } from "../request-context.js";
+import { getRequestContext, getRouteParam } from "../request-context.js";
 
 const registerSchema = z.object({
   email: z.string().email(),
   username: z.string().min(3),
   displayName: z.string().min(1),
   avatarUrl: z.string().url().optional(),
-  password: z.string().min(8)
+  password: z.string().min(1),
+  flowId: z.string().uuid().optional()
 });
 
 const loginSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(1)
+  password: z.string().min(1),
+  flowId: z.string().uuid().optional()
+});
+
+const completeChallengeSchema = z.object({
+  type: z.enum(["captcha", "totp", "backup_code", "passkey", "custom"]),
+  token: z.string().min(1).optional(),
+  provider: z.string().min(1).optional(),
+  name: z.string().min(1).optional()
 });
 
 export class AuthController {
@@ -35,6 +44,30 @@ export class AuthController {
       context: getRequestContext(req)
     });
     sendAuthFlowResult(res, result);
+  };
+
+  completeChallenge = async (req: Request, res: Response): Promise<void> => {
+    const body = completeChallengeSchema.parse(req.body);
+    const result = await this.auth.completeChallenge({
+      flowId: getRouteParam(req, "flowId"),
+      type: body.type,
+      token: body.token,
+      provider: body.provider,
+      name: body.name,
+      ...getRequestContext(req)
+    });
+
+    if (result.status === "blocked") {
+      res.status(result.reason === "rate_limited" ? 429 : 403).json(result);
+      return;
+    }
+
+    res.json({
+      status: result.status,
+      flowId: result.flow.id,
+      flowStatus: result.flow.status,
+      completedChallenges: result.flow.completedChallenges
+    });
   };
 
   logout = async (req: Request, res: Response): Promise<void> => {

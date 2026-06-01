@@ -9,7 +9,12 @@ import {
   NotificationService,
   SecurityPolicyRegistry,
   SecurityService,
-  type SecurityPolicyMap
+  SimplePasswordPolicy,
+  type AuthFlowManager,
+  type CaptchaProvider,
+  type PasswordPolicy,
+  type SecurityPolicyMap,
+  type SimplePasswordPolicyOptions
 } from "./core/services/index.js";
 import {
   AesGcmSecretCipher,
@@ -40,8 +45,11 @@ export interface FoundationCoreOptions {
     policies?: SecurityPolicyMap;
     registry?: SecurityPolicyRegistry;
     service?: SecurityService;
+    flowManager?: AuthFlowManager;
+    captchaProviders?: CaptchaProvider[];
     challengeTtlMs?: number;
   };
+  passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
   oauth?: {
     google?: OAuthClientConfig;
     discord?: OAuthClientConfig;
@@ -65,8 +73,14 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     new SecurityService(
       options.security?.registry ?? new SecurityPolicyRegistry(options.security?.policies),
       new SystemClock(),
-      options.security?.challengeTtlMs
+      options.security?.challengeTtlMs,
+      options.security?.flowManager,
+      options.security?.captchaProviders
     );
+  const passwordPolicy =
+    options.passwordPolicy && "validate" in options.passwordPolicy
+      ? options.passwordPolicy
+      : new SimplePasswordPolicy(options.passwordPolicy);
   const auth = new AuthenticationService(
     users,
     credentials,
@@ -75,7 +89,8 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     new NodeTokenService(),
     eventBus,
     new SystemClock(),
-    security
+    security,
+    passwordPolicy
   );
 
   const registry = new OAuthProviderRegistry();

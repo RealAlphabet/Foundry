@@ -10,7 +10,15 @@ import type {
   User
 } from "../types/index.js";
 import { toPublicSession } from "../types/session.js";
-import { NoopSecurityService, type SecurityFlowInterruption } from "../security/index.js";
+import {
+  assertPasswordPolicy,
+  NoopSecurityService,
+  SimplePasswordPolicy,
+  type CompleteSecurityChallengeInput,
+  type CompleteSecurityChallengeResult,
+  type PasswordPolicy,
+  type SecurityFlowInterruption
+} from "../security/index.js";
 import { ConflictError, NotFoundError, UnauthorizedError } from "./errors.js";
 import type { EventBus } from "./event-bus.js";
 import type { Clock, PasswordHasher, TokenService } from "./ports.js";
@@ -23,13 +31,23 @@ export interface RegisterInput {
   displayName: string;
   password: string;
   avatarUrl?: string;
+  flowId?: string;
   context?: RequestContext;
 }
 
 export interface LoginInput {
   email: string;
   password: string;
+  flowId?: string;
   context?: RequestContext;
+}
+
+interface AuthenticationSecurityPort {
+  interruptIfNeeded(
+    action: string,
+    input?: Record<string, unknown>
+  ): Promise<SecurityFlowInterruption | null>;
+  completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult>;
 }
 
 export interface AuthResult {
@@ -50,17 +68,29 @@ export class AuthenticationService {
     private readonly tokens: TokenService,
     private readonly events: EventBus,
     private readonly clock: Clock,
-    private readonly security: Pick<NoopSecurityService, "interruptIfNeeded"> = new NoopSecurityService()
+    private readonly security: AuthenticationSecurityPort = new NoopSecurityService(),
+    private readonly passwordPolicy: PasswordPolicy = new SimplePasswordPolicy()
   ) {}
 
   async register(input: RegisterInput): Promise<AuthFlowResult> {
     const interruption = await this.security.interruptIfNeeded("auth.register", {
       email: input.email,
+      flowId: input.flowId,
+      subjectKey: this.emailSubject("auth.register", input.email),
       ...input.context
     });
     if (interruption) {
       return interruption;
     }
+
+    assertPasswordPolicy(
+      await this.passwordPolicy.validate({
+        password: input.password,
+        email: input.email,
+        username: input.username,
+        displayName: input.displayName
+      })
+    );
 
     if (await this.users.findByEmail(input.email)) {
       throw new ConflictError("Email already registered");
@@ -86,6 +116,8 @@ export class AuthenticationService {
   async login(input: LoginInput): Promise<AuthFlowResult> {
     const interruption = await this.security.interruptIfNeeded("auth.login.password", {
       email: input.email,
+      flowId: input.flowId,
+      subjectKey: this.emailSubject("auth.login.password", input.email),
       ...input.context
     });
     if (interruption) {
@@ -107,6 +139,10 @@ export class AuthenticationService {
     }
 
     return this.createSession(user, input.context);
+  }
+
+  completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult> {
+    return this.security.completeChallenge(input);
   }
 
   async authenticate(token: string): Promise<AuthenticatedPrincipal> {
@@ -178,5 +214,9 @@ export class AuthenticationService {
       session: toPublicSession(session),
       token: issued.token
     };
+  }
+
+  private emailSubject(action: string, email: string): string {
+    return `${action}:email:${email.toLowerCase()}`;
   }
 }

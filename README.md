@@ -62,6 +62,8 @@ Les controllers Express deleguent aux services. Les services utilisent uniquemen
 - [Security flows](docs/security-flows.md)
 - [Passkeys](docs/passkeys.md)
 - [Rate limit et captcha](docs/rate-limit-and-captcha.md)
+- [Password policy](docs/password-policy.md)
+- [Exemple Turnstile complet](docs/examples-turnstile.md)
 
 ## API MVP
 

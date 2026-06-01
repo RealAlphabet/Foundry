@@ -72,6 +72,27 @@ export interface BlockedResponse {
 
 export type AuthFlowResponse = AuthResponse | ChallengeRequiredResponse | BlockedResponse;
 
+export interface CompleteChallengeInput {
+  type: SecurityChallenge["type"];
+  token?: string;
+  provider?: string;
+  name?: string;
+}
+
+export interface CompleteChallengeCompletedResponse {
+  status: "completed";
+  flowId: string;
+  flowStatus: "pending" | "completed" | "cancelled" | "expired";
+  completedChallenges: Array<{
+    type: SecurityChallenge["type"];
+    provider?: string;
+    name?: string;
+    completedAt: string;
+  }>;
+}
+
+export type CompleteChallengeResponse = CompleteChallengeCompletedResponse | BlockedResponse;
+
 export interface OAuthConnection {
   id: string;
   userId: string;

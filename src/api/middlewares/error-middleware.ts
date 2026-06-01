@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
-import { DomainError } from "../../core/services/index.js";
+import { DomainError, PasswordPolicyError } from "../../core/services/index.js";
 
 export function errorMiddleware(
   error: unknown,
@@ -12,7 +12,8 @@ export function errorMiddleware(
     res.status(error.statusCode).json({
       error: {
         code: error.code,
-        message: error.message
+        message: error.message,
+        issues: error instanceof PasswordPolicyError ? error.issues : undefined
       }
     });
     return;

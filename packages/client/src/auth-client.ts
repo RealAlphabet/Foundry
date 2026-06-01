@@ -1,5 +1,12 @@
 import type { FoundationHttpClient } from "./http.js";
-import type { AuthFlowResponse, AuthResponse, ClientSession, ClientUser } from "./types.js";
+import type {
+  AuthFlowResponse,
+  AuthResponse,
+  ClientSession,
+  ClientUser,
+  CompleteChallengeInput,
+  CompleteChallengeResponse
+} from "./types.js";
 
 export class AuthClient {
   constructor(private readonly http: FoundationHttpClient) {}
@@ -10,22 +17,43 @@ export class AuthClient {
     displayName: string;
     password: string;
     avatarUrl?: string;
+    flowId?: string;
   }): Promise<AuthFlowResponse> {
     const response = await this.http.request<AuthFlowResponse>("/auth/register", {
       method: "POST",
       body: JSON.stringify(input)
+    }, {
+      allowErrorStatuses: [403, 429]
     });
     this.setTokenIfAuthenticated(response);
     return response;
   }
 
-  async login(email: string, password: string): Promise<AuthFlowResponse> {
+  async login(
+    email: string,
+    password: string,
+    options: { flowId?: string } = {}
+  ): Promise<AuthFlowResponse> {
     const response = await this.http.request<AuthFlowResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password })
+      body: JSON.stringify({ email, password, flowId: options.flowId })
+    }, {
+      allowErrorStatuses: [403, 429]
     });
     this.setTokenIfAuthenticated(response);
     return response;
+  }
+
+  completeChallenge(
+    flowId: string,
+    input: CompleteChallengeInput
+  ): Promise<CompleteChallengeResponse> {
+    return this.http.request(`/auth/challenges/${flowId}/complete`, {
+      method: "POST",
+      body: JSON.stringify(input)
+    }, {
+      allowErrorStatuses: [403, 429]
+    });
   }
 
   async logout(): Promise<void> {

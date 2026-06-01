@@ -10,6 +10,7 @@ export function createAuthRoutes(deps: ApiDependencies): Router {
 
   router.post("/register", controller.register);
   router.post("/login", controller.login);
+  router.post("/challenges/:flowId/complete", controller.completeChallenge);
   router.post("/logout", authenticated, controller.logout);
   router.get("/me", authenticated, controller.me);
 

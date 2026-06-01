@@ -1,9 +1,16 @@
 import type { RequestContext } from "../types/index.js";
+import type { AuthFlow, CompletedSecurityChallenge } from "./auth-flow.js";
 
 export type SecurityAction =
   | "auth.register"
   | "auth.login.password"
   | "auth.session.revoke"
+  | "auth.flow.create"
+  | "auth.flow.complete"
+  | "auth.flow.complete:captcha"
+  | "auth.flow.complete:totp"
+  | "auth.flow.complete:backup_code"
+  | "auth.flow.complete:passkey"
   | "security.totp.setup"
   | "security.totp.disable"
   | "security.passkeys.register"
@@ -63,15 +70,21 @@ export type SecurityDecision =
 
 export interface SecurityContext extends RequestContext {
   action: SecurityAction;
+  flowId?: string;
+  subjectKey?: string;
   actorId?: string;
   sessionId?: string;
   userId?: string;
   email?: string;
+  flow?: AuthFlow;
+  completedChallenges: CompletedSecurityChallenge[];
   metadata: Record<string, unknown>;
   now: Date;
 }
 
 export interface SecurityContextInput extends RequestContext {
+  flowId?: string;
+  subjectKey?: string;
   actorId?: string;
   sessionId?: string;
   userId?: string;

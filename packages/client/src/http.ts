@@ -19,7 +19,11 @@ export class FoundationHttpClient {
     return this.token;
   }
 
-  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async request<T>(
+    path: string,
+    init: RequestInit = {},
+    options: { allowErrorStatuses?: number[] } = {}
+  ): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set("accept", "application/json");
 
@@ -36,7 +40,7 @@ export class FoundationHttpClient {
       headers
     });
 
-    if (!response.ok) {
+    if (!response.ok && !options.allowErrorStatuses?.includes(response.status)) {
       const payload = await response.json().catch(() => undefined);
       throw new Error(payload?.error?.message ?? `Request failed with status ${response.status}`);
     }

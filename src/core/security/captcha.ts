@@ -24,6 +24,14 @@ export class CaptchaCheck implements SecurityCheck {
   }
 
   async evaluate(context: SecurityContext): Promise<SecurityDecision> {
+    if (
+      context.completedChallenges.some(
+        (challenge) => challenge.type === "captcha" && challenge.provider === this.options.provider.provider
+      )
+    ) {
+      return { effect: "allow" };
+    }
+
     const mode = this.options.shouldChallenge
       ? await this.options.shouldChallenge(context)
       : "challenge";
