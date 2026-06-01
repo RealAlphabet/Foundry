@@ -6,7 +6,8 @@ import type {
 } from "./security-types.js";
 import type {
   CompleteSecurityChallengeInput,
-  CompleteSecurityChallengeResult
+  CompleteSecurityChallengeResult,
+  ConsumeSecurityFlowInput
 } from "./security-service.js";
 
 export class NoopSecurityService {
@@ -32,5 +33,9 @@ export class NoopSecurityService {
       reason: "security_disabled",
       message: "Security challenge completion is not enabled"
     };
+  }
+
+  async consumeFlow(_input: ConsumeSecurityFlowInput): Promise<null> {
+    return null;
   }
 }

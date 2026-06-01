@@ -16,6 +16,7 @@ import {
   SimplePasswordPolicy,
   type CompleteSecurityChallengeInput,
   type CompleteSecurityChallengeResult,
+  type ConsumeSecurityFlowInput,
   type PasswordPolicy,
   type SecurityFlowInterruption
 } from "../security/index.js";
@@ -48,6 +49,7 @@ interface AuthenticationSecurityPort {
     input?: Record<string, unknown>
   ): Promise<SecurityFlowInterruption | null>;
   completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult>;
+  consumeFlow(input: ConsumeSecurityFlowInput): Promise<unknown>;
 }
 
 export interface AuthResult {
@@ -110,7 +112,16 @@ export class AuthenticationService {
     await this.credentials.create(user.id, passwordHash);
     await this.events.emit("user.created", { userId: user.id }, { actorId: user.id });
 
-    return this.createSession(user, input.context);
+    const result = await this.createSession(user, input.context);
+    if (input.flowId) {
+      await this.security.consumeFlow({
+        flowId: input.flowId,
+        action: "auth.register",
+        subjectKey: this.emailSubject("auth.register", input.email),
+        ...input.context
+      });
+    }
+    return result;
   }
 
   async login(input: LoginInput): Promise<AuthFlowResult> {
@@ -138,7 +149,16 @@ export class AuthenticationService {
       throw new UnauthorizedError("Invalid credentials");
     }
 
-    return this.createSession(user, input.context);
+    const result = await this.createSession(user, input.context);
+    if (input.flowId) {
+      await this.security.consumeFlow({
+        flowId: input.flowId,
+        action: "auth.login.password",
+        subjectKey: this.emailSubject("auth.login.password", input.email),
+        ...input.context
+      });
+    }
+    return result;
   }
 
   completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult> {

@@ -1,6 +1,6 @@
 import type { SecurityAction, SecurityChallenge, SecurityContextInput } from "./security-types.js";
 
-export type AuthFlowStatus = "pending" | "completed" | "cancelled" | "expired";
+export type AuthFlowStatus = "pending" | "completed" | "consumed" | "cancelled" | "expired";
 export type FlowConflictStrategy = "reuse" | "replace";
 
 export interface CompletedSecurityChallenge {
@@ -43,7 +43,10 @@ export interface CompleteAuthFlowChallengeInput {
 export interface AuthFlowManager {
   create(input: CreateAuthFlowInput): Promise<AuthFlow>;
   get(flowId: string, now?: Date): Promise<AuthFlow | null>;
+  listActive(action: SecurityAction, subjectKey: string, now?: Date): Promise<AuthFlow[]>;
   completeChallenge(input: CompleteAuthFlowChallengeInput): Promise<AuthFlow>;
   recordFailedAttempt(flowId: string, now?: Date): Promise<AuthFlow | null>;
+  consume(flowId: string, now?: Date): Promise<AuthFlow | null>;
+  cancel(flowId: string): Promise<void>;
   cancelActive(action: SecurityAction, subjectKey: string): Promise<void>;
 }

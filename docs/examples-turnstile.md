@@ -21,34 +21,59 @@ const turnstile = new TurnstileCaptchaProvider({
   siteKey: process.env.TURNSTILE_SITE_KEY!,
   secretKey: process.env.TURNSTILE_SECRET_KEY!
 });
+const flowManager = new MemoryAuthFlowManager();
+const store = new MemoryRateLimitStore();
+
+const globalAuthLimit = new RateLimitCheck({
+  store,
+  capacity: 10_000,
+  refillPeriodMs: 60 * 1000,
+  key: () => "auth:global"
+});
 
 const foundation = createFoundationCore({
   databasePath: "foundation.sqlite",
   encryptionKey: Buffer.from(process.env.ENCRYPTION_KEY_HEX!, "hex"),
   security: {
+    flowManager,
     captchaProviders: [turnstile],
     policies: {
       "auth.login.password": [
+        globalAuthLimit,
         new RateLimitCheck({
           store,
-          capacity: 5,
+          capacity: 20,
           refillPeriodMs: 10 * 60 * 1000,
-          key: (ctx) => [
-            `login:ip:${ctx.ipAddress ?? "unknown"}`,
-            `login:email:${ctx.email ?? "unknown"}`
-          ]
+          key: (ctx) => `login:account:${ctx.email ?? "unknown"}`
+        }),
+        new FlowConcurrencyCheck({
+          flowManager,
+          maxActive: 5,
+          onOverflow: "cancel_oldest"
         }),
         new CaptchaCheck({
           provider: turnstile,
-          shouldChallenge: (ctx) => (ctx.flowId ? "allow" : "challenge")
+          shouldChallenge: () => "challenge"
         })
       ],
       "auth.flow.complete:captcha": [
+        globalAuthLimit,
         new RateLimitCheck({
           store,
-          capacity: 5,
-          refillPeriodMs: 5 * 60 * 1000,
-          key: (ctx) => `captcha:flow:${ctx.flowId}`
+          buckets: (ctx) => [
+            {
+              key: `captcha:flow:${ctx.flowId}`,
+              capacity: 5,
+              refillPeriodMs: 5 * 60 * 1000
+            },
+            {
+              key: `captcha:ip:${ctx.ipAddress ?? "unknown"}`,
+              capacity: 50,
+              refillPeriodMs: 10 * 60 * 1000
+            }
+          ],
+          capacity: 1,
+          refillPeriodMs: 1000
         })
       ]
     }

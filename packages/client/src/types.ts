@@ -82,7 +82,7 @@ export interface CompleteChallengeInput {
 export interface CompleteChallengeCompletedResponse {
   status: "completed";
   flowId: string;
-  flowStatus: "pending" | "completed" | "cancelled" | "expired";
+  flowStatus: "pending" | "completed" | "consumed" | "cancelled" | "expired";
   completedChallenges: Array<{
     type: SecurityChallenge["type"];
     provider?: string;

@@ -1,8 +1,8 @@
 import type { Clock } from "../services/ports.js";
 import { SystemClock } from "../services/ports.js";
 import type { AuthFlow, AuthFlowManager } from "./auth-flow.js";
-import { MemoryAuthFlowManager } from "./memory-auth-flow-manager.js";
 import type { CaptchaProvider } from "./captcha.js";
+import { FlowCoordinator } from "./flow-coordinator.js";
 import type {
   SecurityAction,
   SecurityContext,
@@ -27,23 +27,31 @@ export type CompleteSecurityChallengeResult =
   | { status: "completed"; flow: AuthFlow }
   | { status: "blocked"; reason: string; message?: string; retryAfterSeconds?: number };
 
+export interface ConsumeSecurityFlowInput extends SecurityContextInput {
+  flowId: string;
+  action: SecurityAction;
+}
+
 export class SecurityService {
-  private readonly captchaProviders = new Map<string, CaptchaProvider>();
+  private readonly flowCoordinator: FlowCoordinator;
 
   constructor(
     private readonly registry = new SecurityPolicyRegistry(),
     private readonly clock: Clock = new SystemClock(),
     private readonly challengeTtlMs = DEFAULT_CHALLENGE_TTL_MS,
-    private readonly flowManager: AuthFlowManager = new MemoryAuthFlowManager(),
+    flowManager?: AuthFlowManager,
     captchaProviders: CaptchaProvider[] = []
   ) {
-    for (const provider of captchaProviders) {
-      this.registerCaptchaProvider(provider);
-    }
+    this.flowCoordinator = new FlowCoordinator({
+      flowManager,
+      captchaProviders,
+      clock,
+      challengeTtlMs
+    });
   }
 
   registerCaptchaProvider(provider: CaptchaProvider): void {
-    this.captchaProviders.set(provider.provider, provider);
+    this.flowCoordinator.registerCaptchaProvider(provider);
   }
 
   async evaluate(
@@ -59,7 +67,11 @@ export class SecurityService {
       };
     }
 
-    if (context.flow && context.flow.action !== action) {
+    if (
+      context.flow &&
+      context.flow.action !== action &&
+      !action.startsWith("auth.flow.complete")
+    ) {
       return {
         effect: "deny",
         reason: "invalid_flow_action",
@@ -127,7 +139,7 @@ export class SecurityService {
   async completeChallenge(
     input: CompleteSecurityChallengeInput
   ): Promise<CompleteSecurityChallengeResult> {
-    const flow = await this.flowManager.get(input.flowId, this.clock.now());
+    const flow = await this.flowCoordinator.getFlow(input.flowId);
     if (!flow) {
       return {
         status: "blocked",
@@ -136,60 +148,34 @@ export class SecurityService {
       };
     }
 
-    const policyInterruption = await this.interruptIfNeeded(
-      `auth.flow.complete:${input.type}`,
-      {
-        ...input,
-        subjectKey: flow.subjectKey,
-        metadata: {
-          ...input.metadata,
-          flowAction: flow.action
-        }
+    const completionAction: SecurityAction = `auth.flow.complete:${input.type}`;
+    const completionContext = await this.createContext(completionAction, {
+      ...input,
+      subjectKey: flow.subjectKey,
+      metadata: {
+        ...input.metadata,
+        flowAction: flow.action
       }
-    );
+    });
+
+    const policyInterruption = await this.interruptIfNeeded(completionAction, {
+      ...input,
+      subjectKey: flow.subjectKey,
+      metadata: {
+        ...input.metadata,
+        flowAction: flow.action
+      }
+    });
     if (policyInterruption?.status === "blocked") {
       return policyInterruption;
     }
 
-    const challenge = flow.challenges.find(
-      (candidate) =>
-        candidate.type === input.type &&
-        (!("provider" in candidate) || candidate.provider === input.provider) &&
-        (!("name" in candidate) || candidate.name === input.name)
-    );
-    if (!challenge) {
-      await this.flowManager.recordFailedAttempt(flow.id, this.clock.now());
-      return {
-        status: "blocked",
-        reason: "challenge_not_found",
-        message: "Challenge was not found on this flow"
-      };
-    }
+    return this.flowCoordinator.completeChallenge(input, flow, completionContext);
+  }
 
-    const verified = await this.verifyChallenge(input, flow);
-    if (!verified) {
-      const updated = await this.flowManager.recordFailedAttempt(flow.id, this.clock.now());
-      return {
-        status: "blocked",
-        reason: updated ? "challenge_failed" : "flow_attempts_exceeded",
-        message: "Challenge verification failed"
-      };
-    }
-
-    const completed = await this.flowManager.completeChallenge({
-      flowId: flow.id,
-      challenge: {
-        type: input.type,
-        provider: input.provider,
-        name: input.name,
-        completedAt: this.clock.now().toISOString()
-      }
-    });
-
-    return {
-      status: "completed",
-      flow: completed
-    };
+  async consumeFlow(input: ConsumeSecurityFlowInput): Promise<AuthFlow | null> {
+    const context = await this.createContext(input.action, input);
+    return this.flowCoordinator.consumeFlow(input, context);
   }
 
   private async createContext(
@@ -197,7 +183,7 @@ export class SecurityService {
     input: SecurityContextInput
   ): Promise<SecurityContext> {
     const flow = input.flowId
-      ? await this.flowManager.get(input.flowId, this.clock.now())
+      ? await this.flowCoordinator.getFlow(input.flowId)
       : null;
 
     return {
@@ -228,56 +214,22 @@ export class SecurityService {
     const expiresAt =
       decision.expiresAt ??
       new Date(this.clock.now().getTime() + this.challengeTtlMs).toISOString();
-    const flow = await this.flowManager.create({
-      action: context.action,
-      subjectKey: context.subjectKey ?? this.createSubjectKey(context.action, context),
-      challenges: [decision.challenge],
+    if (decision.flowId && decision.expiresAt) {
+      return decision;
+    }
+
+    const flow = await this.flowCoordinator.startChallengeFlow(
+      context.action,
       context,
+      decision.challenge,
       expiresAt
-    });
+    );
 
     return {
       ...decision,
       flowId: flow.id,
       expiresAt: flow.expiresAt
     };
-  }
-
-  private async verifyChallenge(
-    input: CompleteSecurityChallengeInput,
-    flow: AuthFlow
-  ): Promise<boolean> {
-    if (input.type !== "captcha") {
-      return Boolean(input.token);
-    }
-
-    const providerName =
-      input.provider ??
-      flow.challenges.find((challenge) => challenge.type === "captcha")?.provider;
-    if (!providerName || !input.token) {
-      return false;
-    }
-
-    const provider = this.captchaProviders.get(providerName);
-    if (!provider) {
-      return false;
-    }
-
-    return provider.verify(input.token, {
-      action: `auth.flow.complete:${input.type}`,
-      flowId: flow.id,
-      subjectKey: flow.subjectKey,
-      flow,
-      completedChallenges: flow.completedChallenges,
-      actorId: input.actorId,
-      sessionId: input.sessionId,
-      userId: input.userId,
-      email: input.email,
-      ipAddress: input.ipAddress,
-      userAgent: input.userAgent,
-      metadata: input.metadata ?? {},
-      now: this.clock.now()
-    });
   }
 
   private createSubjectKey(action: SecurityAction, input: SecurityContextInput): string {

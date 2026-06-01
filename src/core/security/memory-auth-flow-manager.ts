@@ -19,16 +19,18 @@ export class MemoryAuthFlowManager implements AuthFlowManager {
 
   async create(input: CreateAuthFlowInput): Promise<AuthFlow> {
     const now = new Date();
-    const existing = this.findActive(input.action, input.subjectKey, now);
-    const strategy =
-      input.conflictStrategy ?? this.options.defaultConflictStrategy ?? "reuse";
+    const strategy = input.conflictStrategy ?? this.options.defaultConflictStrategy;
 
-    if (existing && strategy === "reuse") {
-      return existing;
-    }
+    if (strategy) {
+      const existing = this.findActive(input.action, input.subjectKey, now);
 
-    if (existing) {
-      await this.cancelActive(input.action, input.subjectKey);
+      if (existing && strategy === "reuse") {
+        return existing;
+      }
+
+      if (existing) {
+        await this.cancelActive(input.action, input.subjectKey);
+      }
     }
 
     const flow: AuthFlow = {
@@ -55,19 +57,39 @@ export class MemoryAuthFlowManager implements AuthFlowManager {
       return null;
     }
 
-    if (flow.status === "pending" && flow.expiresAt <= now.toISOString()) {
+    if (
+      (flow.status === "pending" || flow.status === "completed") &&
+      flow.expiresAt <= now.toISOString()
+    ) {
       const expired = { ...flow, status: "expired" as const };
       this.flows.set(flow.id, expired);
       return null;
     }
 
-    return flow.status === "pending" ? flow : null;
+    return flow.status === "pending" || flow.status === "completed" ? flow : null;
+  }
+
+  async listActive(action: SecurityAction, subjectKey: string, now = new Date()): Promise<AuthFlow[]> {
+    const active: AuthFlow[] = [];
+
+    for (const flow of this.flows.values()) {
+      const current = await this.get(flow.id, now);
+      if (current?.action === action && current.subjectKey === subjectKey) {
+        active.push(current);
+      }
+    }
+
+    return active.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 
   async completeChallenge(input: CompleteAuthFlowChallengeInput): Promise<AuthFlow> {
     const flow = await this.get(input.flowId);
     if (!flow) {
       throw new Error("Auth flow not found");
+    }
+
+    if (flow.status === "completed") {
+      return flow;
     }
 
     const completedChallenges = [
@@ -100,7 +122,7 @@ export class MemoryAuthFlowManager implements AuthFlowManager {
 
   async recordFailedAttempt(flowId: string, now = new Date()): Promise<AuthFlow | null> {
     const flow = await this.get(flowId, now);
-    if (!flow) {
+    if (!flow || flow.status !== "pending") {
       return null;
     }
 
@@ -114,9 +136,34 @@ export class MemoryAuthFlowManager implements AuthFlowManager {
     return updated.status === "pending" ? updated : null;
   }
 
+  async consume(flowId: string, now = new Date()): Promise<AuthFlow | null> {
+    const flow = await this.get(flowId, now);
+    if (!flow) {
+      return null;
+    }
+
+    const consumed: AuthFlow = {
+      ...flow,
+      status: "consumed"
+    };
+    this.flows.set(consumed.id, consumed);
+    return consumed;
+  }
+
+  async cancel(flowId: string): Promise<void> {
+    const flow = this.flows.get(flowId);
+    if (flow && (flow.status === "pending" || flow.status === "completed")) {
+      this.flows.set(flow.id, { ...flow, status: "cancelled" });
+    }
+  }
+
   async cancelActive(action: SecurityAction, subjectKey: string): Promise<void> {
     for (const flow of this.flows.values()) {
-      if (flow.action === action && flow.subjectKey === subjectKey && flow.status === "pending") {
+      if (
+        flow.action === action &&
+        flow.subjectKey === subjectKey &&
+        (flow.status === "pending" || flow.status === "completed")
+      ) {
         this.flows.set(flow.id, { ...flow, status: "cancelled" });
       }
     }
@@ -127,7 +174,7 @@ export class MemoryAuthFlowManager implements AuthFlowManager {
       if (
         flow.action === action &&
         flow.subjectKey === subjectKey &&
-        flow.status === "pending" &&
+        (flow.status === "pending" || flow.status === "completed") &&
         flow.expiresAt > now.toISOString()
       ) {
         return flow;
