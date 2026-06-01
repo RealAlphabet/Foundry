@@ -1,0 +1,110 @@
+import { BusinessHttpClient, type FoundryBusinessClientOptions } from "./http.js";
+import type {
+  BusinessBalance,
+  BusinessCurrency,
+  BusinessEntitlement,
+  BusinessInventoryItem,
+  BusinessPlan,
+  BusinessProduct,
+  BusinessSubscription,
+  BusinessWallet
+} from "./types.js";
+
+export class FoundryBusinessClient {
+  private readonly http: BusinessHttpClient;
+
+  constructor(options: FoundryBusinessClientOptions) {
+    this.http = new BusinessHttpClient(options);
+  }
+
+  setToken(token: string | undefined): void {
+    this.http.setToken(token);
+  }
+
+  currencies = {
+    list: async (): Promise<BusinessCurrency[]> => {
+      const response = await this.http.request<{ currencies: BusinessCurrency[] }>("/business/currencies");
+      return response.currencies;
+    }
+  };
+
+  wallets = {
+    list: async (): Promise<BusinessWallet[]> => {
+      const response = await this.http.request<{ wallets: BusinessWallet[] }>("/business/wallets");
+      return response.wallets;
+    },
+    create: async (): Promise<BusinessWallet> => {
+      const response = await this.http.request<{ wallet: BusinessWallet }>("/business/wallets", { method: "POST" });
+      return response.wallet;
+    }
+  };
+
+  balances = {
+    list: async (walletId?: string): Promise<BusinessBalance[]> => {
+      const path = walletId ? `/business/wallets/${walletId}/balances` : "/business/balances";
+      const response = await this.http.request<{ balances: BusinessBalance[] }>(path);
+      return response.balances;
+    }
+  };
+
+  inventory = {
+    list: async (): Promise<BusinessInventoryItem[]> => {
+      const response = await this.http.request<{ items: BusinessInventoryItem[] }>("/business/inventory");
+      return response.items;
+    }
+  };
+
+  entitlements = {
+    list: async (): Promise<BusinessEntitlement[]> => {
+      const response = await this.http.request<{ entitlements: BusinessEntitlement[] }>("/business/entitlements");
+      return response.entitlements;
+    }
+  };
+
+  products = {
+    list: async (): Promise<BusinessProduct[]> => {
+      const response = await this.http.request<{ products: BusinessProduct[] }>("/business/products");
+      return response.products;
+    }
+  };
+
+  plans = {
+    list: async (): Promise<BusinessPlan[]> => {
+      const response = await this.http.request<{ plans: BusinessPlan[] }>("/business/plans");
+      return response.plans;
+    }
+  };
+
+  subscriptions = {
+    list: async (): Promise<BusinessSubscription[]> => {
+      const response = await this.http.request<{ subscriptions: BusinessSubscription[] }>("/business/subscriptions");
+      return response.subscriptions;
+    },
+    create: async (planId: string): Promise<BusinessSubscription> => {
+      const response = await this.http.request<{ subscription: BusinessSubscription }>("/business/subscriptions", {
+        method: "POST",
+        body: JSON.stringify({ planId })
+      });
+      return response.subscription;
+    }
+  };
+
+  coupons = {
+    redeem: async (code: string) => {
+      return this.http.request(`/business/coupons/${encodeURIComponent(code)}/redeem`, { method: "POST" });
+    }
+  };
+
+  giftCards = {
+    redeem: async (code: string) => {
+      return this.http.request(`/business/gift-cards/${encodeURIComponent(code)}/redeem`, { method: "POST" });
+    }
+  };
+}
+
+export function createBusinessClient(options: FoundryBusinessClientOptions): FoundryBusinessClient {
+  return new FoundryBusinessClient(options);
+}
+
+export * from "./http.js";
+export * from "./types.js";

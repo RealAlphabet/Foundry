@@ -14,6 +14,15 @@
     "paths": {
       "@foundation/client": [
         "packages/client/src/index.ts"
+      ],
+      "foundation-core": [
+        "src/index.ts"
+      ],
+      "foundry-business": [
+        "packages/foundry-business/src/index.ts"
+      ],
+      "foundry-business-client": [
+        "packages/foundry-business-client/src/index.ts"
       ]
     },
     "declaration": true,

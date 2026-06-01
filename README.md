@@ -64,6 +64,7 @@ Les controllers Express deleguent aux services. Les services utilisent uniquemen
 - [Rate limit et captcha](docs/rate-limit-and-captcha.md)
 - [Password policy](docs/password-policy.md)
 - [Exemple Turnstile complet](docs/examples-turnstile.md)
+- [Foundry Business](docs/foundry-business.md)
 
 ## API MVP
 

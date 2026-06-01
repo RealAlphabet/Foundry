@@ -1,4 +1,5 @@
 import { createApp } from "./api/app.js";
+import type { FoundryModule, FoundryRuntime } from "./foundry-module.js";
 import {
   AuthenticationService,
   OAuthProviderRegistry,
@@ -154,31 +155,45 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     passkeys: passkeyService
   });
 
+  const runtimeServices = {
+    auth,
+    oauth,
+    totp,
+    backupCodes: backupCodeService,
+    passkeys: passkeyService,
+    notifications: notificationService,
+    events: eventBus,
+    security
+  };
+  const runtimeRepositories = {
+    users,
+    credentials,
+    sessions,
+    events,
+    oauthConnections,
+    totpSecrets,
+    notifications,
+    authFlows,
+    rateLimits,
+    backupCodes,
+    passkeys
+  };
+  const runtime: FoundryRuntime = {
+    app,
+    services: runtimeServices,
+    repositories: runtimeRepositories,
+    mount(path, router) {
+      app.use(path, router);
+    }
+  };
+
   return {
     app,
     close: () => sqlite.close(),
-    repositories: {
-      users,
-      credentials,
-      sessions,
-      events,
-      oauthConnections,
-      totpSecrets,
-      notifications,
-      authFlows,
-      rateLimits,
-      backupCodes,
-      passkeys
+    register(module: FoundryModule) {
+      return module.register(runtime);
     },
-    services: {
-      auth,
-      oauth,
-      totp,
-      backupCodes: backupCodeService,
-      passkeys: passkeyService,
-      notifications: notificationService,
-      events: eventBus,
-      security
-    }
+    repositories: runtimeRepositories,
+    services: runtimeServices
   };
 }
