@@ -18,6 +18,9 @@
       "foundation-core": [
         "src/index.ts"
       ],
+      "foundry-data": [
+        "packages/foundry-data/src/index.ts"
+      ],
       "foundry-business": [
         "packages/foundry-business/src/index.ts"
       ],

@@ -626,6 +626,109 @@ business.services.policies.register(
 );
 ```
 
+## Proteger une route metier
+
+Le client peut lire l'etat Business pour adapter l'UI.
+
+Mais une action sensible doit etre protegee cote serveur.
+
+Foundry Business fournit `requireBusinessPolicy(...)` pour evaluer une policy sur une route applicative.
+
+Exemple avec une policy standard :
+
+```ts
+import { requireAuth } from "foundation-core";
+import { requireBusinessPolicy } from "foundry-business";
+
+const auth = requireAuth(foundry.services.auth);
+
+app.get(
+  "/api/reports",
+  auth,
+  requireBusinessPolicy({
+    services: businessModule.services,
+    repositories: businessModule.repositories,
+    policies: {
+      refs: [
+        {
+          name: "subject.has-entitlement",
+          config: { key: "ReportsAccess" }
+        }
+      ]
+    },
+    target: {
+      id: "GET /api/reports",
+      key: "reports.read"
+    }
+  }),
+  async (req, res) => {
+    res.json({ reports: [] });
+  }
+);
+```
+
+Le middleware :
+
+- utilise `req.user.id` comme subject `{ type: "user", id }` ;
+- evalue les policies avec `action: "route.access"` ;
+- emet `business.policy.denied` dans l'outbox en cas de refus ;
+- renvoie une erreur `403`.
+
+Une policy custom peut utiliser la meme registry :
+
+```ts
+businessModule.services.policies.register(
+  defineBusinessPolicy<{ minimumCredits: string }>("reports.requires-minimum-credits", {
+    validateConfig(config) {
+      const minimumCredits = (config as { minimumCredits?: unknown } | null)?.minimumCredits;
+      if (typeof minimumCredits !== "string") throw new Error("minimumCredits is required");
+      return { minimumCredits };
+    },
+    async evaluate(ctx, config) {
+      const balances = await ctx.repositories.readModels.balancesByOwner(ctx.subject);
+      const credits = balances.find((balance) => balance.currencyId === "credits");
+
+      return BigInt(credits?.amount ?? "0") >= BigInt(config.minimumCredits)
+        ? { allowed: true }
+        : { allowed: false, reason: "reports_minimum_credits_required" };
+    }
+  })
+);
+```
+
+Puis :
+
+```ts
+app.post(
+  "/api/reports/export",
+  auth,
+  requireBusinessPolicy({
+    services: businessModule.services,
+    repositories: businessModule.repositories,
+    action: "reports.export",
+    policies: {
+      refs: [
+        { name: "subject.has-entitlement", config: { key: "ReportsAccess" } },
+        { name: "reports.requires-minimum-credits", config: { minimumCredits: "100" } }
+      ]
+    },
+    target: {
+      id: "POST /api/reports/export",
+      key: "reports.export"
+    }
+  }),
+  async (_req, res) => {
+    res.json({ exportId: "..." });
+  }
+);
+```
+
+Recommandation :
+
+- cote client : helpers `access.*` pour l'UX ;
+- cote serveur : `requireBusinessPolicy(...)` pour la securite ;
+- les handlers metier ne doivent pas faire confiance a un boolean envoye par le client.
+
 ## Observability et outbox
 
 Foundry Business utilise l'observabilite exposee par Foundry Core :
@@ -801,4 +904,7 @@ await business.subscriptions.renew("subscription-id", {
   idempotencyKey: "provider:event:renewal"
 });
 await business.subscriptions.cancelAtPeriodEnd("subscription-id");
+
+const hasPremium = await business.access.hasEntitlement("Premium");
+const hasPremiumSubscription = await business.access.hasActiveSubscriptionInGroup("premium");
 ```

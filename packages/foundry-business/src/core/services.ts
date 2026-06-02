@@ -1,4 +1,4 @@
-import type { EventBus, FoundryObservability } from "foundation-core";
+import { DomainError, type EventBus, type FoundryObservability } from "foundation-core";
 import {
   assertCurrencyDecimals,
   assertMinorUnitAmount,
@@ -52,9 +52,9 @@ import {
   type WalletResolver
 } from "./wallet-resolution.js";
 
-export class BusinessError extends Error {
-  constructor(message: string, readonly code: string) {
-    super(message);
+export class BusinessError extends DomainError {
+  constructor(message: string, code: string, statusCode = 400) {
+    super(message, code, statusCode);
   }
 }
 

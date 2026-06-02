@@ -1,0 +1,11 @@
+{
+  "name": "foundry-data",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-data/src/index.js",
+  "types": "dist/packages/foundry-data/src/index.d.ts",
+  "private": true,
+  "dependencies": {
+    "better-sqlite3": "^11.9.1"
+  }
+}

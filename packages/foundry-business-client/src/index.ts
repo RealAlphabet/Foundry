@@ -1,5 +1,6 @@
 import { BusinessHttpClient, type FoundryBusinessClientOptions } from "./http.js";
 import type {
+  BusinessAccessCheckOptions,
   BusinessBalance,
   BusinessCurrency,
   BusinessGrantDestinationRequest,
@@ -73,6 +74,34 @@ export class FoundryBusinessClient {
     list: async (): Promise<BusinessEntitlement[]> => {
       const response = await this.http.request<{ entitlements: BusinessEntitlement[] }>("/business/entitlements");
       return response.entitlements;
+    }
+  };
+
+  access = {
+    hasEntitlement: async (key: string, options: BusinessAccessCheckOptions = {}): Promise<boolean> => {
+      const entitlements = await this.entitlements.list();
+      const now = accessNow(options);
+      return entitlements.some((entitlement) => entitlement.key === key && isActiveUntil(entitlement.expiresAt, now));
+    },
+    hasAnyEntitlement: async (keys: string[], options: BusinessAccessCheckOptions = {}): Promise<boolean> => {
+      const wanted = new Set(keys);
+      const entitlements = await this.entitlements.list();
+      const now = accessNow(options);
+      return entitlements.some((entitlement) => wanted.has(entitlement.key) && isActiveUntil(entitlement.expiresAt, now));
+    },
+    hasActiveSubscription: async (options: BusinessAccessCheckOptions = {}): Promise<boolean> => {
+      const subscriptions = await this.subscriptions.list({ limit: 100 });
+      const now = accessNow(options);
+      return subscriptions.items.some((subscription) => isActiveSubscription(subscription, now));
+    },
+    hasActiveSubscriptionInGroup: async (groupKey: string, options: BusinessAccessCheckOptions = {}): Promise<boolean> => {
+      const [plans, subscriptions] = await Promise.all([
+        this.plans.list(),
+        this.subscriptions.list({ limit: 100 })
+      ]);
+      const planIds = new Set(plans.filter((plan) => plan.groupKey === groupKey).map((plan) => plan.id));
+      const now = accessNow(options);
+      return subscriptions.items.some((subscription) => planIds.has(subscription.planId) && isActiveSubscription(subscription, now));
     }
   };
 
@@ -173,6 +202,19 @@ function withQuery(path: string, query: BusinessPaginationRequest): string {
   if (query.cursor !== undefined) params.set("cursor", query.cursor);
   const rendered = params.toString();
   return rendered ? `${path}?${rendered}` : path;
+}
+
+function accessNow(options: BusinessAccessCheckOptions): string {
+  if (!options.now) return new Date().toISOString();
+  return options.now instanceof Date ? options.now.toISOString() : options.now;
+}
+
+function isActiveUntil(expiresAt: string | undefined, now: string): boolean {
+  return !expiresAt || expiresAt > now;
+}
+
+function isActiveSubscription(subscription: BusinessSubscription, now: string): boolean {
+  return subscription.status === "active" && isActiveUntil(subscription.expiresAt, now);
 }
 
 export * from "./http.js";

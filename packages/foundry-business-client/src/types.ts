@@ -50,6 +50,7 @@ export interface BusinessIdempotentRequest { idempotencyKey?: string }
 export interface BusinessGrantDestinationRequest extends BusinessIdempotentRequest { walletsByCurrencyId?: Record<string, string> }
 export interface BusinessPaginationRequest { limit?: number; cursor?: string }
 export interface BusinessPaginatedResult<TItem> { items: TItem[]; nextCursor?: string }
+export interface BusinessAccessCheckOptions { now?: Date | string }
 export interface BusinessProductPurchaseRequest extends BusinessIdempotentRequest {
   optionKey: string;
   walletsByCurrencyId?: Record<string, string>;

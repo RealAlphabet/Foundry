@@ -20,6 +20,68 @@ Foundation Core dispose maintenant de :
 
 Le code metier ne depend pas directement de SQLite.
 
+## Priorite structurante : Foundry Platform Spec
+
+Une passe de specification plateforme a ete ajoutee dans :
+
+```txt
+docs/specs/
+```
+
+Elle cadre le futur decoupage et doit devenir la reference avant tout gros refactor de code :
+
+- `foundry-kernel` ;
+- `foundry-data` ;
+- `foundry-policy` ;
+- `foundry-acl` ;
+- `foundry-observability` ;
+- `foundry-auth` ;
+- `foundry-oauth2` ;
+- `foundry-business` ;
+- `foundry-storage` ;
+- `foundry-admin`.
+
+Documents de reference :
+
+1. `docs/specs/00-platform-overview.md` : vision globale, dependances autorisees, ordre de migration.
+2. `docs/specs/01-runtime-kernel.md` : runtime minimal, registries, lifecycle, routes optionnelles.
+3. `docs/specs/02-module-contract.md` : contrat commun pour les modules Foundry.
+4. `docs/specs/03-action-pipeline.md` : pipeline d'action commun pour checks, policies, hooks, transactions et observabilite.
+5. `docs/specs/04-data-layer.md` : couche data declarative, repositories, transactions, migrations et tests de contrat.
+6. `docs/specs/05-policy-and-acl-boundary.md` : separation entre policies composables et ACL/ABAC.
+7. `docs/specs/06-observability.md` : logger, metrics, tracing, health checks, diagnostics.
+8. `docs/specs/07-auth-module.md` : extraction future du module Auth.
+9. `docs/specs/08-oauth2-module.md` : providers OAuth2, comptes lies, policies de login/link.
+10. `docs/specs/09-business-module.md` : migration Business vers les contrats plateforme.
+11. `docs/specs/10-storage-module.md` : futur Storage avec providers S3/custom et policies.
+12. `docs/specs/11-admin-module.md` : cadrage Admin sans l'implementer dans Business.
+
+Le prochain gros refactor doit suivre ces specs avant d'ajouter de nouveaux modules lourds. En particulier, il faut eviter de recoder un provider SQLite complet dans chaque package : les modules doivent declarer leurs donnees et consommer `foundry-data`.
+
+Ordre recommande :
+
+1. valider les specs comme contrat de migration ;
+2. stabiliser `foundry-data` avec SQLite, transactions et tests de contrat ;
+3. introduire l'action pipeline dans le kernel ;
+4. extraire policy et observability en packages transversaux ;
+5. extraire auth et oauth2 sans casser les checks existants ;
+6. migrer progressivement Business sur `foundry-data` et l'action pipeline ;
+7. construire Storage sur ces contrats ;
+8. garder Admin hors des modules metier, comme couche d'operation.
+
+Etat `foundry-data` :
+
+- package `packages/foundry-data` cree ;
+- DSL `defineEntity` / `field` ;
+- adapter SQLite ;
+- migrations idempotentes ;
+- repositories generiques ;
+- transactions racines serialisees et savepoints imbriques ;
+- pagination cursor-based ;
+- contract tests reutilisables ;
+- documentation `docs/foundry-data.md` ;
+- exemple `examples/foundry-data-sqlite`.
+
 ## Principes retenus
 
 ### Mot de passe

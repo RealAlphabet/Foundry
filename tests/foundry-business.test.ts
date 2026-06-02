@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { RequestHandler } from "express";
 import { PersistentEventBus } from "../src/core/services/event-bus.js";
 import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
 import { SQLiteEventRepository } from "../src/infrastructure/sqlite/sqlite-event-repository.js";
@@ -8,6 +9,7 @@ import {
   defineBusinessPolicy,
   formatAmount,
   parseAmount,
+  requireBusinessPolicy,
   SQLiteBusinessPersistence,
   type SubjectReference
 } from "../packages/foundry-business/src/index.js";
@@ -30,6 +32,18 @@ async function walletFor(services: ReturnType<typeof setup>["services"], currenc
 async function balanceAmount(services: ReturnType<typeof setup>["services"], walletId: string, currencyId: string): Promise<string> {
   const balance = (await services.wallets.balances(walletId)).find((candidate) => candidate.currencyId === currencyId);
   return balance?.amount ?? "0";
+}
+
+async function runMiddleware(middleware: RequestHandler, userLike: { id: string }): Promise<unknown> {
+  return new Promise((resolve) => {
+    const req = {
+      user: userLike,
+      method: "GET",
+      path: "/reports",
+      route: { path: "/reports" }
+    };
+    middleware(req as any, {} as any, (error?: unknown) => resolve(error));
+  });
 }
 
 test("amount helpers parse and format minor units", () => {
@@ -547,6 +561,32 @@ test("business policy sets support any mode and advisory policies", async () => 
 
   await services.products.grantProduct(user(), product.id, { walletsByCurrencyId });
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "1");
+  core.close();
+});
+
+test("business route policy middleware protects application routes", async () => {
+  const { core, business, services } = setup();
+  await services.entitlements.grant(user(), "Premium");
+  const middleware = requireBusinessPolicy({
+    services,
+    repositories: business,
+    policies: { refs: [{ name: "subject.has-entitlement", config: { key: "Premium" } }] },
+    target: { id: "GET /reports", key: "reports.read" }
+  });
+  const deniedMiddleware = requireBusinessPolicy({
+    services,
+    repositories: business,
+    policies: { refs: [{ name: "subject.has-entitlement", config: { key: "Admin" } }] },
+    target: { id: "GET /admin", key: "admin.read" }
+  });
+
+  const allowedError = await runMiddleware(middleware, { id: "user-1" });
+  assert.equal(allowedError, undefined);
+
+  const deniedError = await runMiddleware(deniedMiddleware, { id: "user-1" });
+  assert.equal((deniedError as { code?: string }).code, "subject_missing_entitlement");
+  assert.equal((deniedError as { statusCode?: number }).statusCode, 403);
+  assert.ok((await business.outbox.listPending()).some((event) => event.type === "business.policy.denied"));
   core.close();
 });
 

@@ -1,13 +1,28 @@
 import type { BusinessRepositories } from "./repositories.js";
-import type { BusinessPolicyRef, BusinessPolicySet, Coupon, GiftCard, Plan, Product, SubjectReference } from "./types.js";
+import type { BusinessId, BusinessPolicyRef, BusinessPolicySet, Coupon, GiftCard, Plan, Product, SubjectReference } from "./types.js";
 
-export type BusinessPolicyAction = "product.grant" | "product.purchase" | "plan.subscribe" | "coupon.redeem" | "gift_card.redeem";
+export type BusinessPolicyAction =
+  | "product.grant"
+  | "product.purchase"
+  | "plan.subscribe"
+  | "coupon.redeem"
+  | "gift_card.redeem"
+  | "route.access"
+  | (string & {});
+
+export interface BusinessRoutePolicyTargetValue {
+  id: BusinessId;
+  key?: string;
+  policies?: BusinessPolicySet;
+  metadata?: Record<string, unknown>;
+}
 
 export type BusinessPolicyTarget =
   | { type: "product"; value: Product }
   | { type: "plan"; value: Plan }
   | { type: "coupon"; value: Coupon }
-  | { type: "gift_card"; value: GiftCard };
+  | { type: "gift_card"; value: GiftCard }
+  | { type: "route"; value: BusinessRoutePolicyTargetValue };
 
 export interface BusinessPolicyContext {
   action: BusinessPolicyAction;
