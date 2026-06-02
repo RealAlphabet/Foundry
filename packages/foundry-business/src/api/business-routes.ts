@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth, type AuthenticationService } from "foundation-core";
 import type { BusinessServices } from "../core/services.js";
+import type { SubjectReference } from "../core/types.js";
 
 export interface BusinessApiOptions {
   auth: AuthenticationService;
@@ -17,11 +18,11 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
   });
 
   router.get("/wallets", auth, async (req, res, next) => {
-    try { res.json({ wallets: await services.wallets.list(req.user!.id) }); } catch (error) { next(error); }
+    try { res.json({ wallets: await services.wallets.list(userSubject(req.user!.id)) }); } catch (error) { next(error); }
   });
 
   router.post("/wallets", auth, async (req, res, next) => {
-    try { res.status(201).json({ wallet: await services.wallets.create(req.user!.id) }); } catch (error) { next(error); }
+    try { res.status(201).json({ wallet: await services.wallets.create(userSubject(req.user!.id)) }); } catch (error) { next(error); }
   });
 
   router.get("/wallets/:id/balances", auth, async (req, res, next) => {
@@ -30,18 +31,18 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
 
   router.get("/balances", auth, async (req, res, next) => {
     try {
-      const wallets = await services.wallets.list(req.user!.id);
+      const wallets = await services.wallets.list(userSubject(req.user!.id));
       const balances = (await Promise.all(wallets.map((wallet) => services.wallets.balances(wallet.id)))).flat();
       res.json({ balances });
     } catch (error) { next(error); }
   });
 
   router.get("/inventory", auth, async (req, res, next) => {
-    try { res.json({ items: await services.inventory.list(req.user!.id) }); } catch (error) { next(error); }
+    try { res.json({ items: await services.inventory.list(userSubject(req.user!.id)) }); } catch (error) { next(error); }
   });
 
   router.get("/entitlements", auth, async (req, res, next) => {
-    try { res.json({ entitlements: await services.entitlements.list(req.user!.id) }); } catch (error) { next(error); }
+    try { res.json({ entitlements: await services.entitlements.list(userSubject(req.user!.id)) }); } catch (error) { next(error); }
   });
 
   router.get("/products", auth, async (_req, res, next) => {
@@ -53,22 +54,48 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
   });
 
   router.get("/subscriptions", auth, async (req, res, next) => {
-    try { res.json({ subscriptions: await services.subscriptions.list(req.user!.id) }); } catch (error) { next(error); }
+    try { res.json({ subscriptions: await services.subscriptions.list(userSubject(req.user!.id)) }); } catch (error) { next(error); }
   });
 
   router.post("/subscriptions", auth, async (req, res, next) => {
-    try { res.status(201).json({ subscription: await services.subscriptions.create(req.user!.id, req.body.planId) }); } catch (error) { next(error); }
+    try {
+      res.status(201).json({
+        subscription: await services.subscriptions.create(userSubject(req.user!.id), req.body.planId, {
+          idempotencyKey: optionalString(req.body.idempotencyKey)
+        })
+      });
+    } catch (error) { next(error); }
   });
 
   router.post("/coupons/:code/redeem", auth, async (req, res, next) => {
-    try { res.json({ coupon: await services.coupons.redeem(req.user!.id, routeParam(req.params.code)) }); } catch (error) { next(error); }
+    try {
+      res.json({
+        coupon: await services.coupons.redeem(userSubject(req.user!.id), routeParam(req.params.code), {
+          idempotencyKey: optionalString(req.body.idempotencyKey)
+        })
+      });
+    } catch (error) { next(error); }
   });
 
   router.post("/gift-cards/:code/redeem", auth, async (req, res, next) => {
-    try { res.json({ giftCard: await services.giftCards.redeem(req.user!.id, routeParam(req.params.code)) }); } catch (error) { next(error); }
+    try {
+      res.json({
+        giftCard: await services.giftCards.redeem(userSubject(req.user!.id), routeParam(req.params.code), {
+          idempotencyKey: optionalString(req.body.idempotencyKey)
+        })
+      });
+    } catch (error) { next(error); }
   });
 
   return router;
+}
+
+function userSubject(userId: string): SubjectReference {
+  return { type: "user", id: userId };
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function routeParam(value: string | string[] | undefined): string {

@@ -1,6 +1,8 @@
-import type { AuthenticationService, EventBus, FoundryModule, FoundryRuntime } from "foundation-core";
+import type { AuthenticationService, EventBus, FoundryModule, FoundryObservability, FoundryRuntime } from "foundation-core";
+import type { AmountPolicy } from "./core/types.js";
 import type { BusinessRepositories } from "./core/repositories.js";
 import type { BusinessPolicyRegistry } from "./core/policies.js";
+import type { CouponEffectProcessorRegistry } from "./core/effects.js";
 import { createBusinessServices, type BusinessServices } from "./core/services.js";
 import { createBusinessRoutes } from "./api/business-routes.js";
 import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrastructure/sqlite/index.js";
@@ -9,6 +11,8 @@ export interface BusinessModuleOptions {
   mountPath?: string;
   repositories?: BusinessRepositories;
   policies?: BusinessPolicyRegistry;
+  effects?: CouponEffectProcessorRegistry;
+  amountPolicy?: AmountPolicy;
   sqlite?: SQLiteBusinessOptions;
 }
 
@@ -27,16 +31,83 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
         throw new Error("Foundry Business requires Foundry Core auth and events services");
       }
 
-      const repositories = options.repositories ?? new SQLiteBusinessPersistence(options.sqlite ?? { path: "foundry-business.sqlite" });
-      const services = createBusinessServices(repositories, events, { policies: options.policies });
+      const repositories = instrumentRepositories(
+        options.repositories ?? new SQLiteBusinessPersistence(options.sqlite ?? { path: "foundry-business.sqlite" }),
+        runtime.observability
+      );
+      const services = createBusinessServices(repositories, events, {
+        policies: options.policies,
+        effects: options.effects,
+        amountPolicy: options.amountPolicy,
+        observability: runtime.observability
+      });
       module.repositories = repositories;
       module.services = services;
 
       runtime.mount(options.mountPath ?? "/business", createBusinessRoutes({ auth, services }));
       runtime.services.business = services;
       runtime.repositories.business = repositories;
+      runtime.observability.health.register({
+        name: "foundry-business.outbox",
+        async check() {
+          const pending = await repositories.outbox.countPending();
+          return { status: "ok", details: { pending } };
+        }
+      });
+      runtime.observability.diagnostics.register({
+        name: "foundry-business",
+        async collect() {
+          const snapshot = await repositories.readModels.diagnostics();
+          return { ...snapshot };
+        }
+      });
     }
   };
 
   return module;
+}
+
+function instrumentRepositories<T extends BusinessRepositories>(repositories: T, observability: FoundryObservability): T {
+  const instrumented: Record<string, unknown> = {};
+  for (const [groupName, group] of Object.entries(repositories)) {
+    if (!group || typeof group !== "object") {
+      instrumented[groupName] = group;
+      continue;
+    }
+
+    instrumented[groupName] = new Proxy(group, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver);
+        if (typeof value !== "function" || typeof property !== "string") {
+          return value;
+        }
+        return (...args: unknown[]) => {
+          const startedAt = performance.now();
+          try {
+            const result = value.apply(target, args);
+            if (result && typeof result === "object" && "then" in result) {
+              return Promise.resolve(result).finally(() => {
+                observability.metrics.observe("foundry.repository.query.duration_ms", performance.now() - startedAt, {
+                  repository: groupName,
+                  method: property
+                });
+              });
+            }
+            observability.metrics.observe("foundry.repository.query.duration_ms", performance.now() - startedAt, {
+              repository: groupName,
+              method: property
+            });
+            return result;
+          } catch (error) {
+            observability.metrics.increment("foundry.repository.query.errors", 1, {
+              repository: groupName,
+              method: property
+            });
+            throw error;
+          }
+        };
+      }
+    });
+  }
+  return instrumented as T;
 }

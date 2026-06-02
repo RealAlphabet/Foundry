@@ -3,7 +3,16 @@ import test from "node:test";
 import { PersistentEventBus } from "../src/core/services/event-bus.js";
 import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
 import { SQLiteEventRepository } from "../src/infrastructure/sqlite/sqlite-event-repository.js";
-import { createBusinessServices, defineBusinessPolicy, SQLiteBusinessPersistence } from "../packages/foundry-business/src/index.js";
+import {
+  createBusinessServices,
+  defineBusinessPolicy,
+  formatAmount,
+  parseAmount,
+  SQLiteBusinessPersistence,
+  type SubjectReference
+} from "../packages/foundry-business/src/index.js";
+
+const user = (id = "user-1"): SubjectReference => ({ type: "user", id });
 
 function setup() {
   const core = new SQLiteConnection({ path: ":memory:" });
@@ -13,6 +22,15 @@ function setup() {
   return { core, business, services };
 }
 
+test("amount helpers parse and format minor units", () => {
+  assert.equal(parseAmount("10.50", { decimals: 2 }), "1050");
+  assert.equal(formatAmount("1050", { decimals: 2 }), "10.50");
+  assert.equal(parseAmount("1.23456789", { decimals: 8 }), "123456789");
+  assert.equal(formatAmount("1000000000000000000", { decimals: 18 }, { trimTrailingZeros: true }), "1");
+  assert.throws(() => parseAmount("10.999", { decimals: 2 }));
+  assert.throws(() => parseAmount("1e18", { decimals: 0 }));
+});
+
 test("ledger transaction updates balances atomically", async () => {
   const { core, services } = setup();
   const currency = await services.currencies.create({
@@ -20,7 +38,7 @@ test("ledger transaction updates balances atomically", async () => {
     displayName: "Credits",
     decimals: 0
   });
-  const wallet = await services.wallets.create("user-1");
+  const wallet = await services.wallets.create(user());
 
   await services.ledger.transact({
     reason: "test",
@@ -32,6 +50,39 @@ test("ledger transaction updates balances atomically", async () => {
 
   const balances = await services.wallets.balances(wallet.id);
   assert.equal(balances[0]?.amount, "80");
+  await assert.rejects(() =>
+    services.ledger.transact({
+      reason: "invalid",
+      entries: [{ walletId: wallet.id, currencyId: currency.id, amount: "10.5" }]
+    })
+  );
+  await assert.rejects(() =>
+    services.ledger.transact({
+      reason: "negative",
+      entries: [{ walletId: wallet.id, currencyId: currency.id, amount: "-1000" }]
+    }),
+    { code: "negative_balance_not_allowed" }
+  );
+  core.close();
+});
+
+test("ledger idempotency key prevents duplicate writes", async () => {
+  const { core, services } = setup();
+  const currency = await services.currencies.create({ code: "tokens", displayName: "Tokens", decimals: 0 });
+  const wallet = await services.wallets.create(user());
+
+  await services.ledger.transact({
+    reason: "external",
+    idempotencyKey: "provider:event:1",
+    entries: [{ walletId: wallet.id, currencyId: currency.id, amount: "100" }]
+  });
+  await services.ledger.transact({
+    reason: "external",
+    idempotencyKey: "provider:event:1",
+    entries: [{ walletId: wallet.id, currencyId: currency.id, amount: "100" }]
+  });
+
+  assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "100");
   core.close();
 });
 
@@ -58,12 +109,13 @@ test("grant service applies product currencies inventory and entitlements", asyn
     ]
   });
 
-  await services.products.grantProduct("user-1", product.id);
+  await services.products.grantProduct(user(), product.id);
 
-  const wallet = (await services.wallets.list("user-1"))[0];
+  const wallet = (await services.wallets.list(user()))[0];
+  assert.equal(wallet.owner.id, "user-1");
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "50");
-  assert.equal((await services.inventory.list("user-1")).length, 1);
-  assert.equal((await services.entitlements.list("user-1"))[0]?.key, "Premium");
+  assert.equal((await services.inventory.list(user())).length, 1);
+  assert.equal((await services.entitlements.list(user()))[0]?.key, "Premium");
   core.close();
 });
 
@@ -90,10 +142,43 @@ test("coupon and gift card reuse grant redemption logic", async () => {
     prepaidValue: "100"
   });
 
-  await services.giftCards.redeem("user-1", "GIFT-100");
-  const wallet = (await services.wallets.list("user-1"))[0];
+  await services.giftCards.redeem(user(), "GIFT-100");
+  const wallet = (await services.wallets.list(user()))[0];
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "100");
-  await assert.rejects(() => services.giftCards.redeem("user-1", "GIFT-100"));
+  await assert.rejects(() => services.giftCards.redeem(user(), "GIFT-100"));
+  core.close();
+});
+
+test("coupon idempotency prevents duplicate grants", async () => {
+  const { core, services } = setup();
+  const currency = await services.currencies.create({ code: "coins", displayName: "Coins", decimals: 0 });
+  await services.coupons.create({
+    code: "ONCE",
+    effects: [{ type: "grant", grants: [{ type: "currency", currencyId: currency.id, amount: "25" }] }]
+  });
+
+  await services.coupons.redeem(user(), "ONCE", { idempotencyKey: "redeem-once" });
+  await services.coupons.redeem(user(), "ONCE", { idempotencyKey: "redeem-once" });
+
+  const wallet = (await services.wallets.list(user()))[0];
+  assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "25");
+  core.close();
+});
+
+test("unsupported coupon effects roll back redemption", async () => {
+  const { core, services } = setup();
+  await services.coupons.create({
+    code: "DISCOUNT",
+    effects: [{ type: "discount", percentOff: 10 }]
+  });
+
+  await assert.rejects(() => services.coupons.redeem(user(), "DISCOUNT"), { code: "coupon_discount_requires_checkout_module" });
+  const coupon = await services.coupons.create({
+    code: "GRANT-AFTER",
+    effects: [{ type: "duration", durationDays: 10 }]
+  });
+  await assert.rejects(() => services.coupons.redeem(user(), "GRANT-AFTER"), { code: "coupon_duration_requires_subscription_context" });
+  assert.equal(await services.readModels.couponStats(coupon.id).then((stats) => stats.redemptions), 0);
   core.close();
 });
 
@@ -113,7 +198,7 @@ test("business policies can deny configured coupon redemption", async () => {
         return config as { blockedSubjectId: string };
       },
       evaluate(ctx, config) {
-        return ctx.subjectId === config.blockedSubjectId
+        return ctx.subject.id === config.blockedSubjectId
           ? { allowed: false, reason: "subject_blocked_for_coupon" }
           : { allowed: true };
       }
@@ -132,8 +217,8 @@ test("business policies can deny configured coupon redemption", async () => {
     }
   });
 
-  await assert.rejects(() => services.coupons.redeem("user-1", "PRIVATE"), { code: "subject_blocked_for_coupon" });
-  assert.equal((await services.wallets.list("user-1")).length, 0);
+  await assert.rejects(() => services.coupons.redeem(user(), "PRIVATE"), { code: "subject_blocked_for_coupon" });
+  assert.equal((await services.wallets.list(user())).length, 0);
   core.close();
 });
 
@@ -172,8 +257,39 @@ test("business policy sets support any mode and advisory policies", async () => 
     }
   });
 
-  await services.products.grantProduct("user-1", product.id);
-  const wallet = (await services.wallets.list("user-1"))[0];
+  await services.products.grantProduct(user(), product.id);
+  const wallet = (await services.wallets.list(user()))[0];
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "1");
+  core.close();
+});
+
+test("standard plan group policy blocks duplicate active subscriptions", async () => {
+  const { core, services } = setup();
+  const first = await services.subscriptions.createPlan({
+    key: "premium-monthly",
+    groupKey: "premium",
+    displayName: "Premium Monthly",
+    grants: []
+  });
+  const second = await services.subscriptions.createPlan({
+    key: "premium-yearly",
+    groupKey: "premium",
+    displayName: "Premium Yearly",
+    grants: [],
+    policies: { refs: [{ name: "plan.only-one-active-per-group" }] }
+  });
+
+  await services.subscriptions.create(user(), first.id);
+  await assert.rejects(() => services.subscriptions.create(user(), second.id), { code: "plan_group_active_subscription_exists" });
+  core.close();
+});
+
+test("outbox dispatches pending business events", async () => {
+  const { core, services, business } = setup();
+  await services.currencies.create({ code: "points", displayName: "Points", decimals: 0 });
+
+  assert.equal(await business.outbox.countPending(), 1);
+  assert.equal(await services.outbox.dispatchPending(), 1);
+  assert.equal(await business.outbox.countPending(), 0);
   core.close();
 });

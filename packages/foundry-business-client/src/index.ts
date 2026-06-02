@@ -2,6 +2,7 @@ import { BusinessHttpClient, type FoundryBusinessClientOptions } from "./http.js
 import type {
   BusinessBalance,
   BusinessCurrency,
+  BusinessIdempotentRequest,
   BusinessEntitlement,
   BusinessInventoryItem,
   BusinessPlan,
@@ -80,24 +81,30 @@ export class FoundryBusinessClient {
       const response = await this.http.request<{ subscriptions: BusinessSubscription[] }>("/business/subscriptions");
       return response.subscriptions;
     },
-    create: async (planId: string): Promise<BusinessSubscription> => {
+    create: async (planId: string, options: BusinessIdempotentRequest = {}): Promise<BusinessSubscription> => {
       const response = await this.http.request<{ subscription: BusinessSubscription }>("/business/subscriptions", {
         method: "POST",
-        body: JSON.stringify({ planId })
+        body: JSON.stringify({ planId, idempotencyKey: options.idempotencyKey })
       });
       return response.subscription;
     }
   };
 
   coupons = {
-    redeem: async (code: string) => {
-      return this.http.request(`/business/coupons/${encodeURIComponent(code)}/redeem`, { method: "POST" });
+    redeem: async (code: string, options: BusinessIdempotentRequest = {}) => {
+      return this.http.request(`/business/coupons/${encodeURIComponent(code)}/redeem`, {
+        method: "POST",
+        body: JSON.stringify({ idempotencyKey: options.idempotencyKey })
+      });
     }
   };
 
   giftCards = {
-    redeem: async (code: string) => {
-      return this.http.request(`/business/gift-cards/${encodeURIComponent(code)}/redeem`, { method: "POST" });
+    redeem: async (code: string, options: BusinessIdempotentRequest = {}) => {
+      return this.http.request(`/business/gift-cards/${encodeURIComponent(code)}/redeem`, {
+        method: "POST",
+        body: JSON.stringify({ idempotencyKey: options.idempotencyKey })
+      });
     }
   };
 }

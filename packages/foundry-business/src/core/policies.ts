@@ -1,5 +1,5 @@
 import type { BusinessRepositories } from "./repositories.js";
-import type { BusinessPolicyRef, BusinessPolicySet, Coupon, GiftCard, Plan, Product } from "./types.js";
+import type { BusinessPolicyRef, BusinessPolicySet, Coupon, GiftCard, Plan, Product, SubjectReference } from "./types.js";
 
 export type BusinessPolicyAction = "product.grant" | "plan.subscribe" | "coupon.redeem" | "gift_card.redeem";
 
@@ -11,7 +11,7 @@ export type BusinessPolicyTarget =
 
 export interface BusinessPolicyContext {
   action: BusinessPolicyAction;
-  subjectId: string;
+  subject: SubjectReference;
   target: BusinessPolicyTarget;
   repositories: BusinessRepositories;
   now: Date;

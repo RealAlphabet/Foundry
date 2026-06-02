@@ -1,8 +1,22 @@
-import type { EventBus } from "foundation-core";
-import type { BusinessRepositories } from "./repositories.js";
+import type { EventBus, FoundryObservability } from "foundation-core";
+import {
+  assertCurrencyDecimals,
+  assertMinorUnitAmount,
+  defaultAmountPolicy,
+  type AmountError
+} from "./amounts.js";
+import {
+  createDefaultCouponEffectProcessors,
+  CouponEffectProcessorRegistry,
+  UnsupportedCouponEffectError
+} from "./effects.js";
 import { BusinessPolicyRegistry, type BusinessPolicyAction, type BusinessPolicyTarget } from "./policies.js";
+import type { BusinessRepositories } from "./repositories.js";
+import { createStandardBusinessPolicies } from "./standard-policies.js";
 import type {
+  AmountPolicy,
   BusinessId,
+  BusinessOutboxEvent,
   Coupon,
   Currency,
   Entitlement,
@@ -12,6 +26,7 @@ import type {
   InventoryItemInstance,
   Plan,
   Product,
+  SubjectReference,
   Subscription,
   Wallet
 } from "./types.js";
@@ -23,9 +38,14 @@ export class BusinessError extends Error {
 }
 
 export class CurrencyService {
-  constructor(private readonly repos: BusinessRepositories, private readonly events: EventBus) {}
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly events: BusinessEventPublisher,
+    private readonly amountPolicy: AmountPolicy
+  ) {}
 
   async create(input: { code: string; displayName: string; decimals: number; transferable?: boolean }): Promise<Currency> {
+    assertCurrencyDecimals(input.decimals);
     const currency = await this.repos.currencies.create({
       code: input.code,
       displayName: input.displayName,
@@ -42,89 +62,124 @@ export class CurrencyService {
 }
 
 export class WalletService {
-  constructor(private readonly repos: BusinessRepositories, private readonly events: EventBus) {}
+  constructor(private readonly repos: BusinessRepositories, private readonly events: BusinessEventPublisher) {}
 
-  async create(ownerId: string): Promise<Wallet> {
-    const wallet = await this.repos.wallets.create(ownerId);
-    await this.events.emit("wallet.created", { walletId: wallet.id }, { actorId: ownerId });
+  async create(owner: SubjectReference): Promise<Wallet> {
+    const wallet = await this.repos.wallets.create(owner);
+    await this.events.emit("wallet.created", { walletId: wallet.id, owner }, owner);
     return wallet;
   }
 
-  list(ownerId: string): Promise<Wallet[]> {
-    return this.repos.wallets.listByOwner(ownerId);
+  list(owner: SubjectReference): Promise<Wallet[]> {
+    return this.repos.wallets.listByOwner(owner);
   }
 
   balances(walletId: BusinessId) {
     return this.repos.ledger.listBalances(walletId);
   }
+
+  balancesByOwner(owner: SubjectReference) {
+    return this.repos.readModels.balancesByOwner(owner);
+  }
 }
 
 export class LedgerService {
-  constructor(private readonly repos: BusinessRepositories, private readonly events: EventBus) {}
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly events: BusinessEventPublisher,
+    private readonly amountPolicy: AmountPolicy,
+    private readonly observability: FoundryObservability
+  ) {}
 
   async transact(input: {
     reason: string;
+    idempotencyKey?: string;
     referenceType?: string;
     referenceId?: string;
     entries: Array<{ walletId: BusinessId; currencyId: BusinessId; amount: string }>;
-    actorId?: string;
+    actor?: SubjectReference;
+    allowNegativeBalances?: boolean;
   }) {
-    if (input.entries.length === 0) {
-      throw new BusinessError("Ledger transaction requires at least one entry", "ledger_empty");
-    }
+    return this.repos.transactions.run(async (tx) => {
+      if (input.entries.length === 0) {
+        throw new BusinessError("Ledger transaction requires at least one entry", "ledger_empty");
+      }
+      for (const entry of input.entries) {
+        assertMinorUnitAmount(entry.amount, this.amountPolicy);
+      }
 
-    const result = await this.repos.ledger.transact({
-      transaction: {
-        reason: input.reason,
-        referenceType: input.referenceType,
-        referenceId: input.referenceId
-      },
-      entries: input.entries
+      const span = this.observability.tracer.startSpan("business.ledger.transact", {
+        entries: input.entries.length,
+        reason: input.reason
+      });
+      try {
+        const result = await tx.ledger.transact({
+          transaction: {
+            reason: input.reason,
+            idempotencyKey: input.idempotencyKey,
+            referenceType: input.referenceType,
+            referenceId: input.referenceId
+          },
+          entries: input.entries,
+          allowNegativeBalances: input.allowNegativeBalances
+        });
+        this.observability.metrics.increment("foundry.business.ledger.transactions", 1, { reason: input.reason });
+        await this.events.emit(
+          "ledger.transaction.created",
+          { transactionId: result.transaction.id, entries: result.entries },
+          input.actor
+        );
+        span.end();
+        return result;
+      } catch (error) {
+        span.end(error);
+        if (error instanceof Error && error.message === "negative_balance_not_allowed") {
+          throw new BusinessError("Negative balance is not allowed", "negative_balance_not_allowed");
+        }
+        throw error;
+      }
     });
-    await this.events.emit(
-      "ledger.transaction.created",
-      { transactionId: result.transaction.id, entries: result.entries },
-      { actorId: input.actorId }
-    );
-    return result;
   }
 }
 
 export class InventoryService {
-  constructor(private readonly repos: BusinessRepositories, private readonly events: EventBus) {}
+  constructor(private readonly repos: BusinessRepositories, private readonly events: BusinessEventPublisher) {}
 
   async createDefinition(input: Omit<InventoryItemDefinition, "id" | "createdAt">): Promise<InventoryItemDefinition> {
     return this.repos.inventory.createDefinition(input);
   }
 
-  async grant(ownerId: string, definitionId: BusinessId, quantity = 1, metadata: Record<string, unknown> = {}): Promise<InventoryItemInstance> {
+  async grant(owner: SubjectReference, definitionId: BusinessId, quantity = 1, metadata: Record<string, unknown> = {}): Promise<InventoryItemInstance> {
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new BusinessError("Inventory quantity must be a positive integer", "invalid_inventory_quantity");
+    }
     const item = await this.repos.inventory.grant({
-      ownerId,
+      owner,
       definitionId,
       quantity,
       metadata,
       revokedAt: undefined
     });
-    await this.events.emit("inventory.item.granted", { itemId: item.id, definitionId }, { actorId: ownerId });
+    await this.events.emit("inventory.item.granted", { itemId: item.id, definitionId, owner }, owner);
     return item;
   }
 
-  list(ownerId: string): Promise<InventoryItemInstance[]> {
-    return this.repos.inventory.listByOwner(ownerId);
+  list(owner: SubjectReference): Promise<InventoryItemInstance[]> {
+    return this.repos.inventory.listByOwner(owner);
   }
 }
 
 export class EntitlementService {
-  constructor(private readonly repos: BusinessRepositories, private readonly events: EventBus) {}
+  constructor(private readonly repos: BusinessRepositories, private readonly events: BusinessEventPublisher) {}
 
-  async grant(subjectId: string, key: string, expiresAt?: string): Promise<Entitlement> {
-    const entitlement = await this.repos.entitlements.grant({ subjectId, key, expiresAt, revokedAt: undefined });
-    await this.events.emit("entitlement.granted", { entitlementId: entitlement.id, key }, { actorId: subjectId });
+  async grant(subject: SubjectReference, key: string, expiresAt?: string): Promise<Entitlement> {
+    const entitlement = await this.repos.entitlements.grant({ subject, key, expiresAt, revokedAt: undefined });
+    await this.events.emit("entitlement.granted", { entitlementId: entitlement.id, key, subject }, subject);
     return entitlement;
   }
 
-  list(subjectId: string): Promise<Entitlement[]> {
-    return this.repos.entitlements.listBySubject(subjectId);
+  list(subject: SubjectReference): Promise<Entitlement[]> {
+    return this.repos.entitlements.listBySubject(subject);
   }
 }
 
@@ -133,13 +188,15 @@ export class GrantService {
     private readonly repos: BusinessRepositories,
     private readonly ledger: LedgerService,
     private readonly inventory: InventoryService,
-    private readonly entitlements: EntitlementService
+    private readonly entitlements: EntitlementService,
+    private readonly amountPolicy: AmountPolicy
   ) {}
 
-  async apply(subjectId: string, grants: Grant[], context: { referenceType: string; referenceId: string }): Promise<void> {
-    let wallet = (await this.repos.wallets.listByOwner(subjectId))[0];
+  async apply(subject: SubjectReference, grants: Grant[], context: { referenceType: string; referenceId: string }): Promise<void> {
+    validateGrants(grants, this.amountPolicy);
+    let wallet = (await this.repos.wallets.listByOwner(subject))[0];
     if (!wallet && grants.some((grant) => grant.type === "currency")) {
-      wallet = await this.repos.wallets.create(subjectId);
+      wallet = await this.repos.wallets.create(subject);
     }
 
     const ledgerEntries = grants
@@ -156,17 +213,17 @@ export class GrantService {
         referenceType: context.referenceType,
         referenceId: context.referenceId,
         entries: ledgerEntries,
-        actorId: subjectId
+        actor: subject
       });
     }
 
     for (const grant of grants) {
       if (grant.type === "inventory") {
-        await this.inventory.grant(subjectId, grant.definitionId, grant.quantity ?? 1, grant.metadata ?? {});
+        await this.inventory.grant(subject, grant.definitionId, grant.quantity ?? 1, grant.metadata ?? {});
       }
       if (grant.type === "entitlement") {
         const expiresAt = grant.expiresAt ?? (grant.durationDays ? addDays(new Date(), grant.durationDays).toISOString() : undefined);
-        await this.entitlements.grant(subjectId, grant.key, expiresAt);
+        await this.entitlements.grant(subject, grant.key, expiresAt);
       }
     }
   }
@@ -176,11 +233,14 @@ export class ProductService {
   constructor(
     private readonly repos: BusinessRepositories,
     private readonly grants: GrantService,
-    private readonly events: EventBus,
-    private readonly policies: BusinessPolicyRegistry
+    private readonly events: BusinessEventPublisher,
+    private readonly policies: BusinessPolicyRegistry,
+    private readonly amountPolicy: AmountPolicy,
+    private readonly observability: FoundryObservability
   ) {}
 
   async create(input: Omit<Product, "id" | "createdAt">): Promise<Product> {
+    validateGrants(input.grants, this.amountPolicy);
     return this.repos.products.create(input);
   }
 
@@ -188,20 +248,23 @@ export class ProductService {
     return this.repos.products.list();
   }
 
-  async grantProduct(subjectId: string, productId: BusinessId): Promise<Product> {
-    const product = await this.repos.products.findById(productId);
-    if (!product) throw new BusinessError("Product not found", "product_not_found");
-    await assertBusinessPolicies({
-      action: "product.grant",
-      subjectId,
-      target: { type: "product", value: product },
-      repos: this.repos,
-      policies: this.policies,
-      events: this.events
+  async grantProduct(subject: SubjectReference, productId: BusinessId): Promise<Product> {
+    return this.repos.transactions.run(async () => {
+      const product = await this.repos.products.findById(productId);
+      if (!product) throw new BusinessError("Product not found", "product_not_found");
+      await assertBusinessPolicies({
+        action: "product.grant",
+        subject,
+        target: { type: "product", value: product },
+        repos: this.repos,
+        policies: this.policies,
+        events: this.events,
+        observability: this.observability
+      });
+      await this.grants.apply(subject, product.grants, { referenceType: "product", referenceId: product.id });
+      await this.events.emit("product.granted", { productId }, subject);
+      return product;
     });
-    await this.grants.apply(subjectId, product.grants, { referenceType: "product", referenceId: product.id });
-    await this.events.emit("product.granted", { productId }, { actorId: subjectId });
-    return product;
   }
 }
 
@@ -209,11 +272,15 @@ export class SubscriptionService {
   constructor(
     private readonly repos: BusinessRepositories,
     private readonly grants: GrantService,
-    private readonly events: EventBus,
-    private readonly policies: BusinessPolicyRegistry
+    private readonly events: BusinessEventPublisher,
+    private readonly policies: BusinessPolicyRegistry,
+    private readonly amountPolicy: AmountPolicy,
+    private readonly observability: FoundryObservability
   ) {}
 
   async createPlan(input: Omit<Plan, "id" | "createdAt">): Promise<Plan> {
+    if (input.priceAmount) assertMinorUnitAmount(input.priceAmount, this.amountPolicy);
+    validateGrants(input.grants, this.amountPolicy);
     return this.repos.plans.create(input);
   }
 
@@ -221,74 +288,132 @@ export class SubscriptionService {
     return this.repos.plans.list();
   }
 
-  async create(subjectId: string, planId: BusinessId): Promise<Subscription> {
-    const plan = await this.repos.plans.findById(planId);
-    if (!plan) throw new BusinessError("Plan not found", "plan_not_found");
-    await assertBusinessPolicies({
-      action: "plan.subscribe",
-      subjectId,
-      target: { type: "plan", value: plan },
-      repos: this.repos,
-      policies: this.policies,
-      events: this.events
+  async create(subject: SubjectReference, planId: BusinessId, options: { idempotencyKey?: string } = {}): Promise<Subscription> {
+    return this.repos.transactions.run(async () => {
+      const operation = async () => {
+        const plan = await this.repos.plans.findById(planId);
+        if (!plan) throw new BusinessError("Plan not found", "plan_not_found");
+        await assertBusinessPolicies({
+          action: "plan.subscribe",
+          subject,
+          target: { type: "plan", value: plan },
+          repos: this.repos,
+          policies: this.policies,
+          events: this.events,
+          observability: this.observability
+        });
+        const startsAt = new Date().toISOString();
+        const expiresAt = plan.durationDays ? addDays(new Date(), plan.durationDays).toISOString() : undefined;
+        const subscription = await this.repos.subscriptions.create({
+          subject,
+          planId,
+          status: "active",
+          startsAt,
+          expiresAt
+        });
+        await this.grants.apply(subject, plan.grants, { referenceType: "subscription", referenceId: subscription.id });
+        await this.events.emit("subscription.created", { subscriptionId: subscription.id }, subject);
+        this.observability.metrics.increment("foundry.business.subscription.created", 1, { planId });
+        return subscription;
+      };
+
+      if (options.idempotencyKey) {
+        return this.runIdempotent("subscription.create", options.idempotencyKey, operation);
+      }
+      return operation();
     });
-    const startsAt = new Date().toISOString();
-    const expiresAt = plan.durationDays ? addDays(new Date(), plan.durationDays).toISOString() : undefined;
-    const subscription = await this.repos.subscriptions.create({
-      subjectId,
-      planId,
-      status: "active",
-      startsAt,
-      expiresAt
-    });
-    await this.grants.apply(subjectId, plan.grants, { referenceType: "subscription", referenceId: subscription.id });
-    await this.events.emit("subscription.created", { subscriptionId: subscription.id }, { actorId: subjectId });
-    return subscription;
   }
 
-  list(subjectId: string): Promise<Subscription[]> {
-    return this.repos.subscriptions.listBySubject(subjectId);
+  list(subject: SubjectReference): Promise<Subscription[]> {
+    return this.repos.subscriptions.listBySubject(subject);
+  }
+
+  private async runIdempotent<T>(scope: string, key: string, work: () => Promise<T>): Promise<T> {
+    const existing = await this.repos.idempotency.find(scope, key);
+    if (existing?.status === "completed" && existing.responseJson) return JSON.parse(existing.responseJson) as T;
+    if (existing) throw new BusinessError("Idempotency key is already in progress", "idempotency_in_progress");
+    await this.repos.idempotency.create({ scope, key, status: "started" });
+    const result = await work();
+    await this.repos.idempotency.complete(scope, key, JSON.stringify(result));
+    return result;
   }
 }
 
 export class CouponService {
   constructor(
     private readonly repos: BusinessRepositories,
-    private readonly grants: GrantService,
-    private readonly events: EventBus,
-    private readonly policies: BusinessPolicyRegistry
+    private readonly effects: CouponEffectProcessorRegistry,
+    private readonly events: BusinessEventPublisher,
+    private readonly policies: BusinessPolicyRegistry,
+    private readonly amountPolicy: AmountPolicy,
+    private readonly observability: FoundryObservability
   ) {}
 
   async create(input: Omit<Coupon, "id" | "redeemedCount" | "createdAt">): Promise<Coupon> {
+    for (const effect of input.effects) validateCouponEffect(effect, this.amountPolicy);
     return this.repos.coupons.create(input);
   }
 
-  async redeem(subjectId: string, code: string): Promise<Coupon> {
-    const coupon = await this.repos.coupons.findByCode(code);
-    if (!coupon || coupon.disabledAt || (coupon.expiresAt && coupon.expiresAt <= new Date().toISOString())) {
-      throw new BusinessError("Coupon is not redeemable", "coupon_not_redeemable");
-    }
-    if (coupon.maxRedemptions !== undefined && coupon.redeemedCount >= coupon.maxRedemptions) {
-      throw new BusinessError("Coupon redemption limit reached", "coupon_limit_reached");
-    }
-    await assertBusinessPolicies({
-      action: "coupon.redeem",
-      subjectId,
-      target: { type: "coupon", value: coupon },
-      repos: this.repos,
-      policies: this.policies,
-      events: this.events
-    });
+  async redeem(subject: SubjectReference, code: string, options: { idempotencyKey?: string } = {}): Promise<Coupon> {
+    return this.repos.transactions.run(async () => {
+      const operation = async () => {
+        const coupon = await this.repos.coupons.findByCode(code);
+        if (!coupon || coupon.disabledAt || (coupon.expiresAt && coupon.expiresAt <= new Date().toISOString())) {
+          throw new BusinessError("Coupon is not redeemable", "coupon_not_redeemable");
+        }
+        if (coupon.maxRedemptions !== undefined && coupon.redeemedCount >= coupon.maxRedemptions) {
+          throw new BusinessError("Coupon redemption limit reached", "coupon_limit_reached");
+        }
+        await assertBusinessPolicies({
+          action: "coupon.redeem",
+          subject,
+          target: { type: "coupon", value: coupon },
+          repos: this.repos,
+          policies: this.policies,
+          events: this.events,
+          observability: this.observability
+        });
 
-    await this.repos.coupons.recordRedemption(coupon.id, subjectId);
-    const updated = await this.repos.coupons.incrementRedemption(coupon.id);
-    for (const effect of coupon.effects) {
-      if (effect.type === "grant") {
-        await this.grants.apply(subjectId, effect.grants, { referenceType: "coupon", referenceId: coupon.id });
+        await this.repos.coupons.recordRedemption(coupon.id, subject);
+        const updated = await this.repos.coupons.incrementRedemption(coupon.id);
+        for (const effect of coupon.effects) {
+          const span = this.observability.tracer.startSpan("business.effect.apply", { effectType: effect.type });
+          try {
+            await this.effects.apply(effect, {
+              subject,
+              referenceType: "coupon",
+              referenceId: coupon.id,
+              repositories: this.repos
+            });
+            span.end();
+          } catch (error) {
+            span.end(error);
+            if (error instanceof UnsupportedCouponEffectError) {
+              throw new BusinessError(error.message, error.code);
+            }
+            throw error;
+          }
+        }
+        await this.events.emit("coupon.redeemed", { couponId: coupon.id, code }, subject);
+        this.observability.metrics.increment("foundry.business.coupon.redeemed", 1);
+        return updated;
+      };
+
+      if (options.idempotencyKey) {
+        return this.runIdempotent("coupon.redeem", options.idempotencyKey, operation);
       }
-    }
-    await this.events.emit("coupon.redeemed", { couponId: coupon.id, code }, { actorId: subjectId });
-    return updated;
+      return operation();
+    });
+  }
+
+  private async runIdempotent<T>(scope: string, key: string, work: () => Promise<T>): Promise<T> {
+    const existing = await this.repos.idempotency.find(scope, key);
+    if (existing?.status === "completed" && existing.responseJson) return JSON.parse(existing.responseJson) as T;
+    if (existing) throw new BusinessError("Idempotency key is already in progress", "idempotency_in_progress");
+    await this.repos.idempotency.create({ scope, key, status: "started" });
+    const result = await work();
+    await this.repos.idempotency.complete(scope, key, JSON.stringify(result));
+    return result;
   }
 }
 
@@ -296,34 +421,102 @@ export class GiftCardService {
   constructor(
     private readonly repos: BusinessRepositories,
     private readonly coupons: CouponService,
-    private readonly events: EventBus,
-    private readonly policies: BusinessPolicyRegistry
+    private readonly events: BusinessEventPublisher,
+    private readonly policies: BusinessPolicyRegistry,
+    private readonly amountPolicy: AmountPolicy,
+    private readonly observability: FoundryObservability
   ) {}
 
   async create(input: Omit<GiftCard, "id" | "createdAt" | "redeemedAt">): Promise<GiftCard> {
+    if (input.prepaidValue) assertMinorUnitAmount(input.prepaidValue, this.amountPolicy);
     return this.repos.giftCards.create(input);
   }
 
-  async redeem(subjectId: string, code: string): Promise<GiftCard> {
-    const giftCard = await this.repos.giftCards.findByCode(code);
-    if (!giftCard || giftCard.redeemedAt) throw new BusinessError("Gift card is not redeemable", "gift_card_not_redeemable");
-    await assertBusinessPolicies({
-      action: "gift_card.redeem",
-      subjectId,
-      target: { type: "gift_card", value: giftCard },
-      repos: this.repos,
-      policies: this.policies,
-      events: this.events
+  async redeem(subject: SubjectReference, code: string, options: { idempotencyKey?: string } = {}): Promise<GiftCard> {
+    return this.repos.transactions.run(async () => {
+      const giftCard = await this.repos.giftCards.findByCode(code);
+      if (!giftCard || giftCard.redeemedAt) throw new BusinessError("Gift card is not redeemable", "gift_card_not_redeemable");
+      await assertBusinessPolicies({
+        action: "gift_card.redeem",
+        subject,
+        target: { type: "gift_card", value: giftCard },
+        repos: this.repos,
+        policies: this.policies,
+        events: this.events,
+        observability: this.observability
+      });
+      await this.coupons.redeem(subject, code, options);
+      const redeemed = await this.repos.giftCards.markRedeemed(giftCard.id);
+      await this.events.emit("gift_card.redeemed", { giftCardId: giftCard.id }, subject);
+      return redeemed;
     });
-    await this.coupons.redeem(subjectId, code);
-    const redeemed = await this.repos.giftCards.markRedeemed(giftCard.id);
-    await this.events.emit("gift_card.redeemed", { giftCardId: giftCard.id }, { actorId: subjectId });
-    return redeemed;
+  }
+}
+
+export class IdempotencyService {
+  constructor(private readonly repos: BusinessRepositories) {}
+
+  async run<T>(scope: string, key: string, work: () => Promise<T>): Promise<T> {
+    return this.repos.transactions.run(async () => {
+      const existing = await this.repos.idempotency.find(scope, key);
+      if (existing?.status === "completed" && existing.responseJson) return JSON.parse(existing.responseJson) as T;
+      if (existing) throw new BusinessError("Idempotency key is already in progress", "idempotency_in_progress");
+      await this.repos.idempotency.create({ scope, key, status: "started" });
+      const result = await work();
+      await this.repos.idempotency.complete(scope, key, JSON.stringify(result));
+      return result;
+    });
+  }
+}
+
+export class BusinessOutboxService {
+  constructor(private readonly repos: BusinessRepositories, private readonly eventBus: EventBus) {}
+
+  listPending(limit?: number): Promise<BusinessOutboxEvent[]> {
+    return this.repos.outbox.listPending(limit);
+  }
+
+  async dispatchPending(limit?: number): Promise<number> {
+    const events = await this.repos.outbox.listPending(limit);
+    for (const event of events) {
+      await this.eventBus.emit(event.type, event.payload, { actorId: event.actor?.id });
+      await this.repos.outbox.markDispatched(event.id);
+    }
+    return events.length;
+  }
+}
+
+export class BusinessReadModelService {
+  constructor(private readonly repos: BusinessRepositories) {}
+
+  balancesByOwner(owner: SubjectReference) {
+    return this.repos.readModels.balancesByOwner(owner);
+  }
+
+  activeEntitlements(subject: SubjectReference) {
+    return this.repos.readModels.activeEntitlements(subject);
+  }
+
+  activeSubscriptions(subject: SubjectReference) {
+    return this.repos.readModels.activeSubscriptions(subject);
+  }
+
+  couponStats(couponId: BusinessId) {
+    return this.repos.readModels.couponStats(couponId);
+  }
+}
+
+export class BusinessEventPublisher {
+  constructor(private readonly repos: BusinessRepositories) {}
+
+  async emit<TPayload extends Record<string, unknown>>(type: string, payload: TPayload, actor?: SubjectReference): Promise<void> {
+    await this.repos.outbox.append({ type, payload, actor });
   }
 }
 
 export interface BusinessServices {
   policies: BusinessPolicyRegistry;
+  effects: CouponEffectProcessorRegistry;
   currencies: CurrencyService;
   wallets: WalletService;
   ledger: LedgerService;
@@ -334,31 +527,53 @@ export interface BusinessServices {
   subscriptions: SubscriptionService;
   coupons: CouponService;
   giftCards: GiftCardService;
+  idempotency: IdempotencyService;
+  outbox: BusinessOutboxService;
+  readModels: BusinessReadModelService;
 }
 
 export interface CreateBusinessServicesOptions {
   policies?: BusinessPolicyRegistry;
+  effects?: CouponEffectProcessorRegistry;
+  amountPolicy?: AmountPolicy;
+  registerStandardPolicies?: boolean;
+  observability?: FoundryObservability;
 }
 
 export function createBusinessServices(repos: BusinessRepositories, events: EventBus, options: CreateBusinessServicesOptions = {}): BusinessServices {
+  const amountPolicy = options.amountPolicy ?? defaultAmountPolicy;
+  const observability = options.observability ?? createLocalNoopObservability();
   const policies = options.policies ?? new BusinessPolicyRegistry();
-  const ledger = new LedgerService(repos, events);
-  const inventory = new InventoryService(repos, events);
-  const entitlements = new EntitlementService(repos, events);
-  const grants = new GrantService(repos, ledger, inventory, entitlements);
-  const coupons = new CouponService(repos, grants, events, policies);
+  if (options.registerStandardPolicies ?? true) {
+    for (const policy of createStandardBusinessPolicies()) {
+      if (!policies.has(policy.name)) policies.register(policy);
+    }
+  }
+  const eventPublisher = new BusinessEventPublisher(repos);
+  const ledger = new LedgerService(repos, eventPublisher, amountPolicy, observability);
+  const inventory = new InventoryService(repos, eventPublisher);
+  const entitlements = new EntitlementService(repos, eventPublisher);
+  const grants = new GrantService(repos, ledger, inventory, entitlements, amountPolicy);
+  const effects = options.effects ?? createDefaultCouponEffectProcessors({
+    applyGrants: (subject, grantsToApply, context) => grants.apply(subject, grantsToApply, context)
+  });
+  const coupons = new CouponService(repos, effects, eventPublisher, policies, amountPolicy, observability);
   return {
     policies,
-    currencies: new CurrencyService(repos, events),
-    wallets: new WalletService(repos, events),
+    effects,
+    currencies: new CurrencyService(repos, eventPublisher, amountPolicy),
+    wallets: new WalletService(repos, eventPublisher),
     ledger,
     inventory,
     entitlements,
     grants,
-    products: new ProductService(repos, grants, events, policies),
-    subscriptions: new SubscriptionService(repos, grants, events, policies),
+    products: new ProductService(repos, grants, eventPublisher, policies, amountPolicy, observability),
+    subscriptions: new SubscriptionService(repos, grants, eventPublisher, policies, amountPolicy, observability),
     coupons,
-    giftCards: new GiftCardService(repos, coupons, events, policies)
+    giftCards: new GiftCardService(repos, coupons, eventPublisher, policies, amountPolicy, observability),
+    idempotency: new IdempotencyService(repos),
+    outbox: new BusinessOutboxService(repos, events),
+    readModels: new BusinessReadModelService(repos)
   };
 }
 
@@ -368,24 +583,34 @@ function addDays(date: Date, days: number): Date {
 
 async function assertBusinessPolicies(input: {
   action: BusinessPolicyAction;
-  subjectId: string;
+  subject: SubjectReference;
   target: BusinessPolicyTarget;
   repos: BusinessRepositories;
   policies: BusinessPolicyRegistry;
-  events: EventBus;
+  events: BusinessEventPublisher;
+  observability: FoundryObservability;
 }): Promise<void> {
+  const span = input.observability.tracer.startSpan("business.policy.evaluate", {
+    action: input.action,
+    targetType: input.target.type
+  });
   const result = await input.policies.evaluate(input.target.value.policies, {
     action: input.action,
-    subjectId: input.subjectId,
+    subject: input.subject,
     target: input.target,
     repositories: input.repos,
     now: new Date()
   });
+  span.end();
 
   if (result.allowed) {
     return;
   }
 
+  input.observability.metrics.increment("foundry.business.policy.denied", 1, {
+    action: input.action,
+    reason: result.reason
+  });
   await input.events.emit(
     "business.policy.denied",
     {
@@ -395,8 +620,45 @@ async function assertBusinessPolicies(input: {
       policyName: result.policyName,
       reason: result.reason
     },
-    { actorId: input.subjectId }
+    input.subject
   );
 
   throw new BusinessError(result.publicMessage ?? "Business policy denied", result.reason);
+}
+
+function validateGrants(grants: Grant[], amountPolicy: AmountPolicy): void {
+  for (const grant of grants) {
+    if (grant.type === "currency") {
+      assertMinorUnitAmount(grant.amount, amountPolicy);
+    }
+    if (grant.type === "inventory" && grant.quantity !== undefined && (!Number.isInteger(grant.quantity) || grant.quantity < 1)) {
+      throw new BusinessError("Inventory grant quantity must be a positive integer", "invalid_inventory_grant_quantity");
+    }
+    if (grant.type === "duration" && (!Number.isInteger(grant.durationDays) || grant.durationDays < 1)) {
+      throw new BusinessError("Duration grant must be a positive integer number of days", "invalid_duration_grant");
+    }
+  }
+}
+
+function validateCouponEffect(effect: Coupon["effects"][number], amountPolicy: AmountPolicy): void {
+  if (effect.type === "grant") validateGrants(effect.grants, amountPolicy);
+  if (effect.type === "discount") {
+    if (effect.amountOff) assertMinorUnitAmount(effect.amountOff, amountPolicy);
+    if (effect.percentOff !== undefined && (effect.percentOff <= 0 || effect.percentOff > 100)) {
+      throw new BusinessError("Discount percent must be between 0 and 100", "invalid_discount_percent");
+    }
+  }
+  if (effect.type === "duration" && (!Number.isInteger(effect.durationDays) || effect.durationDays < 1)) {
+    throw new BusinessError("Duration effect must be a positive integer number of days", "invalid_duration_effect");
+  }
+}
+
+function createLocalNoopObservability(): FoundryObservability {
+  return {
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    metrics: { increment() {}, observe() {}, gauge() {} },
+    tracer: { startSpan: () => ({ setAttribute() {}, end() {} }) },
+    health: { register() {}, async run() { return {}; } },
+    diagnostics: { register() {}, async collect() { return {}; } }
+  };
 }

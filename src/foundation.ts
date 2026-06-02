@@ -1,5 +1,6 @@
 import { createApp } from "./api/app.js";
 import type { FoundryModule, FoundryRuntime } from "./foundry-module.js";
+import { createNoopObservability, type FoundryObservability } from "./core/observability.js";
 import {
   AuthenticationService,
   OAuthProviderRegistry,
@@ -52,6 +53,7 @@ import {
 export interface FoundationCoreOptions {
   databasePath: string;
   encryptionKey: Buffer;
+  observability?: Partial<FoundryObservability>;
   security?: {
     policies?: SecurityPolicyMap;
     registry?: SecurityPolicyRegistry;
@@ -71,6 +73,7 @@ export interface FoundationCoreOptions {
 }
 
 export function createFoundationCore(options: FoundationCoreOptions) {
+  const observability = createNoopObservability(options.observability);
   const sqlite = new SQLiteConnection({ path: options.databasePath });
   const users = new SQLiteUserRepository(sqlite.db);
   const credentials = new SQLitePasswordCredentialRepository(sqlite.db);
@@ -180,6 +183,7 @@ export function createFoundationCore(options: FoundationCoreOptions) {
   };
   const runtime: FoundryRuntime = {
     app,
+    observability,
     services: runtimeServices,
     repositories: runtimeRepositories,
     mount(path, router) {

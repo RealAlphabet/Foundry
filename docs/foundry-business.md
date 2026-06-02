@@ -2,7 +2,7 @@
 
 Foundry Business est un module independant au-dessus de Foundry Core.
 
-Il fournit des primitives metier :
+Il fournit des primitives metier reutilisables :
 
 - valeur : currencies, wallets, balances, ledger ;
 - possession : inventory definitions et instances ;
@@ -11,17 +11,6 @@ Il fournit des primitives metier :
 - promotions : coupons et gift cards.
 
 Il ne connait aucun provider de paiement.
-
-## Installation locale
-
-```json
-{
-  "dependencies": {
-    "foundry-business": "file:../Foundation-Core/packages/foundry-business",
-    "foundry-business-client": "file:../Foundation-Core/packages/foundry-business-client"
-  }
-}
-```
 
 ## Integration
 
@@ -46,21 +35,48 @@ await foundry.register(
 
 Foundry Core ne depend pas de Business.
 
-Le module Business depend seulement des contrats publics de Core :
+## Subjects
 
-- auth ;
-- events ;
-- extension runtime.
+Les owners et subjects sont des references structurees :
+
+```ts
+const subject = { type: "user", id: userId };
+```
+
+Les routes utilisateur creent automatiquement ce subject depuis `req.user.id`.
+
+Les repositories SQLite stockent ces references dans des colonnes indexables :
+
+```txt
+subject_type / subject_id
+owner_type / owner_id
+```
+
+## Amounts
+
+Les montants sont toujours stockes en unite mineure sous forme de string entiere canonique.
+
+```ts
+parseAmount("10.50", eur); // "1050"
+formatAmount("1050", eur); // "10.50"
+```
+
+Regles :
+
+- pas de flottants JavaScript ;
+- calculs via `BigInt` ;
+- pas de notation scientifique ;
+- pas d'arrondi implicite ;
+- `Currency.decimals` entre `0` et `30`.
 
 ## Ledger
 
 Les balances ne doivent jamais etre modifiees directement.
 
-Tout changement de valeur passe par :
-
 ```ts
 await business.services.ledger.transact({
   reason: "grant",
+  idempotencyKey: "provider:event:123",
   entries: [
     {
       walletId,
@@ -71,100 +87,215 @@ await business.services.ledger.transact({
 });
 ```
 
-Les montants sont stockes en string pour eviter les erreurs de flottants.
+Par defaut, une transaction qui rendrait une balance negative est refusee.
+
+## Transactions et idempotence
+
+Les operations multi-repositories passent par le transaction manager Business.
+
+```ts
+await business.services.idempotency.run("webhook", eventId, async () => {
+  return business.services.coupons.redeem(subject, "WELCOME");
+});
+```
+
+SQLite utilise une transaction explicite `BEGIN IMMEDIATE / COMMIT / ROLLBACK`.
+
+Exemple multi-repositories :
+
+```ts
+await business.repositories.transactions.run(async (tx) => {
+  const currency =
+    (await tx.currencies.findByCode("credits")) ??
+    (await tx.currencies.create({
+      code: "credits",
+      displayName: "Credits",
+      decimals: 0,
+      transferable: true
+    }));
+
+  const wallet = (await tx.wallets.listByOwner(subject))[0] ?? (await tx.wallets.create(subject));
+
+  await tx.ledger.transact({
+    transaction: {
+      reason: "starter_grant",
+      idempotencyKey: `starter:${subject.type}:${subject.id}`
+    },
+    entries: [{ walletId: wallet.id, currencyId: currency.id, amount: "100" }]
+  });
+
+  await tx.entitlements.grant({
+    subject,
+    key: "StarterAccess",
+    revokedAt: undefined
+  });
+
+  await tx.outbox.append({
+    type: "starter.granted",
+    actor: subject,
+    payload: { subject, walletId: wallet.id }
+  });
+});
+```
 
 ## Grant engine
 
 Products, plans, subscriptions, coupons et gift cards partagent le meme moteur :
 
 ```ts
-GrantService.apply(subjectId, grants, context)
+GrantService.apply(subject, grants, context)
 ```
 
-Un grant peut accorder :
+Le grant engine applique des avantages.
 
-- currency ;
-- inventory item ;
-- entitlement ;
-- duration extension.
+Il ne decide pas si une action est autorisee : ce role appartient aux policies.
+
+## Coupon effects
+
+Les coupons utilisent un `CouponEffectProcessorRegistry`.
+
+Built-in v1 :
+
+- `grant` applique des grants ;
+- `duration` exige un contexte subscription explicite ;
+- `discount` echoue clairement tant que le module checkout/pricing n'existe pas.
+
+Aucun effect inconnu ou non supporte n'est ignore silencieusement.
 
 ## Business policies
 
 Products, plans, coupons et gift cards peuvent porter plusieurs policies.
 
-La base stocke seulement les references et leurs configurations :
-
 ```ts
-const coupon = await business.services.coupons.create({
-  code: "WELCOME50",
-  effects: [],
+const plan = await business.services.subscriptions.createPlan({
+  key: "premium-yearly",
+  groupKey: "premium",
+  displayName: "Premium Yearly",
+  grants: [],
   policies: {
-    mode: "all",
-    refs: [
-      {
-        name: "coupon.max-redemptions-per-subject",
-        config: { limit: 1 }
-      },
-      {
-        name: "subject.has-no-active-subscription",
-        config: { planGroup: "premium" }
-      }
-    ]
+    refs: [{ name: "plan.only-one-active-per-group" }]
   }
 });
 ```
 
-Le code de la policy reste dans l'application ou dans un module Foundry :
+Policies standards incluses :
+
+- `coupon.max-redemptions-total` ;
+- `coupon.max-redemptions-per-subject` ;
+- `coupon.valid-period` ;
+- `subject.has-entitlement` ;
+- `subject.not-has-entitlement` ;
+- `subject.has-active-subscription` ;
+- `subject.has-active-subscription-in-group` ;
+- `subject.not-has-active-subscription-in-group` ;
+- `plan.only-one-active-per-group` ;
+- `product.requires-entitlement`.
+
+Une policy custom reste possible :
 
 ```ts
-import { defineBusinessPolicy } from "foundry-business";
-
 business.services.policies.register(
-  defineBusinessPolicy<{ limit: number }>("coupon.max-redemptions-per-subject", {
+  defineBusinessPolicy<{ limit: number }>("coupon.max-redemptions-per-subject.custom", {
     validateConfig(config) {
-      if (!config || typeof config !== "object" || typeof (config as { limit?: unknown }).limit !== "number") {
-        throw new Error("limit is required");
-      }
-      return config as { limit: number };
+      const limit = (config as { limit?: unknown }).limit;
+      if (typeof limit !== "number") throw new Error("limit is required");
+      return { limit };
     },
     async evaluate(ctx, config) {
-      if (ctx.target.type !== "coupon") {
-        return { allowed: true };
-      }
-
       const count = await ctx.repositories.coupons.countRedemptions({
         couponId: ctx.target.value.id,
-        subjectId: ctx.subjectId
+        subject: ctx.subject
       });
 
       return count >= config.limit
-        ? { allowed: false, reason: "coupon.max_redemptions_per_subject_reached" }
+        ? { allowed: false, reason: "coupon_limit_reached" }
         : { allowed: true };
     }
   })
 );
 ```
 
-Modes disponibles :
+## Observability et outbox
 
-- `all` : toutes les policies requises doivent accepter ;
-- `any` : au moins une policy requise doit accepter ;
-- `advisory` sur une ref : la policy est evaluee mais ne bloque pas l'action.
+Foundry Business utilise l'observabilite exposee par Foundry Core :
 
-Les actions actuellement protegees :
+- logger ;
+- metrics ;
+- tracer ;
+- health checks ;
+- diagnostics.
 
-```txt
-product.grant
-plan.subscribe
-coupon.redeem
-gift_card.redeem
+Par defaut, tout est noop.
+
+Les noops existent pour trois raisons :
+
+- ne pas imposer OpenTelemetry, Prometheus, Sentry ou Datadog ;
+- ne pas ajouter de cout runtime tant que le projet n'a pas choisi son monitoring ;
+- permettre aux tests et aux petits projets de demarrer sans configuration.
+
+Le developpeur remplace seulement ce dont il a besoin :
+
+```ts
+const foundry = createFoundationCore({
+  databasePath: "foundation.sqlite",
+  encryptionKey,
+  observability: {
+    logger: {
+      debug: (event) => console.debug(event),
+      info: (event) => console.info(event),
+      warn: (event) => console.warn(event),
+      error: (event) => console.error(event)
+    },
+    metrics: {
+      increment: (name, value = 1, tags = {}) => console.info("count", name, value, tags),
+      observe: (name, value, tags = {}) => console.info("observe", name, value, tags),
+      gauge: (name, value, tags = {}) => console.info("gauge", name, value, tags)
+    },
+    tracer: {
+      startSpan(name, attributes = {}) {
+        const startedAt = performance.now();
+        return {
+          setAttribute() {},
+          end(error) {
+            console.info("span", name, {
+              durationMs: performance.now() - startedAt,
+              attributes,
+              error
+            });
+          }
+        };
+      }
+    }
+  }
+});
 ```
 
-En cas de refus, Foundry Business emet `business.policy.denied` puis renvoie une `BusinessError` avec le `reason` de la policy.
+Le module enregistre :
 
-## API
+- health check `foundry-business.outbox` ;
+- diagnostics `foundry-business` ;
+- events outbox transactionnels.
 
-Routes utilisateur :
+Le worker optionnel peut dispatcher les events outbox :
+
+```ts
+await business.services.outbox.dispatchPending();
+```
+
+Exemple complet :
+
+```txt
+examples/foundry-business-observability
+```
+
+Il montre :
+
+- comment brancher logger, metrics et tracer ;
+- comment consulter health et diagnostics ;
+- comment executer une transaction multi-repositories ;
+- comment observer les timings repositories.
+
+## API utilisateur
 
 ```txt
 GET  /business/currencies
@@ -198,18 +329,7 @@ await business.wallets.list();
 await business.balances.list();
 await business.inventory.list();
 await business.entitlements.list();
-await business.subscriptions.list();
+await business.subscriptions.create("plan-id", {
+  idempotencyKey: "subscribe:user:plan"
+});
 ```
-
-## Paiements
-
-Stripe, PayPal, Apple et Google Play seront des adaptateurs futurs.
-
-Ils ne modifieront pas directement les balances ou droits.
-
-Ils appelleront les services Business :
-
-- grant product ;
-- create subscription ;
-- redeem coupon ;
-- apply grant.

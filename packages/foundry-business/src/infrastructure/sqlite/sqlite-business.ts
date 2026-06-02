@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import Database, { type Database as SQLiteDatabase } from "better-sqlite3";
+import { addMinorUnits } from "../../core/amounts.js";
 import type { BusinessRepositories } from "../../core/repositories.js";
 import type {
   Balance,
+  BusinessDiagnosticsSnapshot,
   BusinessId,
+  BusinessOutboxEvent,
   BusinessPolicySet,
   Coupon,
   CouponRedemption,
@@ -11,12 +14,14 @@ import type {
   Entitlement,
   GiftCard,
   Grant,
+  IdempotencyRecord,
   InventoryItemDefinition,
   InventoryItemInstance,
   LedgerEntry,
   LedgerTransaction,
   Plan,
   Product,
+  SubjectReference,
   Subscription,
   Wallet
 } from "../../core/types.js";
@@ -27,6 +32,7 @@ export interface SQLiteBusinessOptions {
 
 export class SQLiteBusinessPersistence implements BusinessRepositories {
   readonly db: SQLiteDatabase;
+  readonly transactions = new SQLiteBusinessTransactionManager(this);
   readonly currencies = new SQLiteCurrencyRepository(this);
   readonly wallets = new SQLiteWalletRepository(this);
   readonly ledger = new SQLiteLedgerRepository(this);
@@ -37,6 +43,9 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
   readonly subscriptions = new SQLiteSubscriptionRepository(this);
   readonly coupons = new SQLiteCouponRepository(this);
   readonly giftCards = new SQLiteGiftCardRepository(this);
+  readonly idempotency = new SQLiteIdempotencyRepository(this);
+  readonly outbox = new SQLiteBusinessOutboxRepository(this);
+  readonly readModels = new SQLiteBusinessReadModelRepository(this);
 
   constructor(options: SQLiteBusinessOptions | SQLiteDatabase) {
     this.db = "path" in options ? new Database(options.path) : options;
@@ -62,6 +71,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
 
       CREATE TABLE IF NOT EXISTS business_wallets (
         id TEXT PRIMARY KEY,
+        owner_type TEXT NOT NULL DEFAULT 'user',
         owner_id TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
@@ -76,6 +86,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       CREATE TABLE IF NOT EXISTS business_ledger_transactions (
         id TEXT PRIMARY KEY,
         reason TEXT NOT NULL,
+        idempotency_key TEXT UNIQUE,
         reference_type TEXT,
         reference_id TEXT,
         created_at TEXT NOT NULL
@@ -102,6 +113,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       CREATE TABLE IF NOT EXISTS business_inventory_instances (
         id TEXT PRIMARY KEY,
         definition_id TEXT NOT NULL,
+        owner_type TEXT NOT NULL DEFAULT 'user',
         owner_id TEXT NOT NULL,
         quantity INTEGER NOT NULL,
         metadata_json TEXT NOT NULL,
@@ -112,6 +124,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       CREATE TABLE IF NOT EXISTS business_entitlements (
         id TEXT PRIMARY KEY,
         key TEXT NOT NULL,
+        subject_type TEXT NOT NULL DEFAULT 'user',
         subject_id TEXT NOT NULL,
         expires_at TEXT,
         created_at TEXT NOT NULL,
@@ -130,6 +143,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       CREATE TABLE IF NOT EXISTS business_plans (
         id TEXT PRIMARY KEY,
         key TEXT NOT NULL UNIQUE,
+        group_key TEXT,
         display_name TEXT NOT NULL,
         price_currency_id TEXT,
         price_amount TEXT,
@@ -141,6 +155,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
 
       CREATE TABLE IF NOT EXISTS business_subscriptions (
         id TEXT PRIMARY KEY,
+        subject_type TEXT NOT NULL DEFAULT 'user',
         subject_id TEXT NOT NULL,
         plan_id TEXT NOT NULL,
         status TEXT NOT NULL,
@@ -164,6 +179,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       CREATE TABLE IF NOT EXISTS business_coupon_redemptions (
         id TEXT PRIMARY KEY,
         coupon_id TEXT NOT NULL,
+        subject_type TEXT NOT NULL DEFAULT 'user',
         subject_id TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
@@ -178,16 +194,46 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
         redeemed_at TEXT
       );
 
-      CREATE INDEX IF NOT EXISTS idx_business_wallets_owner ON business_wallets(owner_id);
-      CREATE INDEX IF NOT EXISTS idx_business_inventory_owner ON business_inventory_instances(owner_id);
-      CREATE INDEX IF NOT EXISTS idx_business_entitlements_subject ON business_entitlements(subject_id);
-      CREATE INDEX IF NOT EXISTS idx_business_subscriptions_subject ON business_subscriptions(subject_id);
+      CREATE TABLE IF NOT EXISTS business_idempotency (
+        scope TEXT NOT NULL,
+        key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        response_json TEXT,
+        created_at TEXT NOT NULL,
+        completed_at TEXT,
+        PRIMARY KEY (scope, key)
+      );
+
+      CREATE TABLE IF NOT EXISTS business_outbox (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        actor_type TEXT,
+        actor_id TEXT,
+        created_at TEXT NOT NULL,
+        dispatched_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_business_wallets_owner ON business_wallets(owner_type, owner_id);
+      CREATE INDEX IF NOT EXISTS idx_business_inventory_owner ON business_inventory_instances(owner_type, owner_id);
+      CREATE INDEX IF NOT EXISTS idx_business_entitlements_subject ON business_entitlements(subject_type, subject_id);
+      CREATE INDEX IF NOT EXISTS idx_business_subscriptions_subject ON business_subscriptions(subject_type, subject_id);
+      CREATE INDEX IF NOT EXISTS idx_business_coupon_redemptions_subject ON business_coupon_redemptions(subject_type, subject_id);
+      CREATE INDEX IF NOT EXISTS idx_business_outbox_pending ON business_outbox(dispatched_at, created_at);
     `);
 
+    this.ensureColumn("business_wallets", "owner_type", "TEXT NOT NULL DEFAULT 'user'");
+    this.ensureColumn("business_inventory_instances", "owner_type", "TEXT NOT NULL DEFAULT 'user'");
+    this.ensureColumn("business_entitlements", "subject_type", "TEXT NOT NULL DEFAULT 'user'");
     this.ensureColumn("business_products", "policies_json", "TEXT");
+    this.ensureColumn("business_plans", "group_key", "TEXT");
     this.ensureColumn("business_plans", "policies_json", "TEXT");
+    this.ensureColumn("business_subscriptions", "subject_type", "TEXT NOT NULL DEFAULT 'user'");
     this.ensureColumn("business_coupons", "policies_json", "TEXT");
+    this.ensureColumn("business_coupon_redemptions", "subject_type", "TEXT NOT NULL DEFAULT 'user'");
     this.ensureColumn("business_gift_cards", "policies_json", "TEXT");
+    this.ensureColumn("business_ledger_transactions", "idempotency_key", "TEXT");
+    this.ensureUniqueIndex("idx_business_ledger_idempotency", "business_ledger_transactions", "idempotency_key");
   }
 
   private ensureColumn(tableName: string, columnName: string, definition: string): void {
@@ -196,15 +242,40 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       this.db.prepare(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`).run();
     }
   }
+
+  private ensureUniqueIndex(indexName: string, tableName: string, columnName: string): void {
+    this.db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS ${indexName} ON ${tableName}(${columnName}) WHERE ${columnName} IS NOT NULL`).run();
+  }
+}
+
+class SQLiteBusinessTransactionManager {
+  constructor(private readonly p: SQLiteBusinessPersistence) {}
+
+  async run<T>(work: (repos: BusinessRepositories) => Promise<T> | T): Promise<T> {
+    if (this.p.db.inTransaction) {
+      return work(this.p);
+    }
+
+    this.p.db.prepare("BEGIN IMMEDIATE").run();
+    try {
+      const result = await work(this.p);
+      this.p.db.prepare("COMMIT").run();
+      return result;
+    } catch (error) {
+      this.p.db.prepare("ROLLBACK").run();
+      throw error;
+    }
+  }
 }
 
 class SQLiteCurrencyRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Currency, "id" | "createdAt">): Promise<Currency> {
     const currency: Currency = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_currencies VALUES (?, ?, ?, ?, ?, ?)").run(
-      currency.id, currency.code, currency.displayName, currency.decimals, currency.transferable ? 1 : 0, currency.createdAt
-    );
+    this.p.db.prepare(`
+      INSERT INTO business_currencies (id, code, display_name, decimals, transferable, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(currency.id, currency.code, currency.displayName, currency.decimals, currency.transferable ? 1 : 0, currency.createdAt);
     return currency;
   }
   async findById(id: BusinessId): Promise<Currency | null> {
@@ -222,53 +293,86 @@ class SQLiteCurrencyRepository {
 
 class SQLiteWalletRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
-  async create(ownerId: string): Promise<Wallet> {
-    const wallet: Wallet = { id: randomUUID(), ownerId, createdAt: now() };
-    this.p.db.prepare("INSERT INTO business_wallets VALUES (?, ?, ?)").run(wallet.id, wallet.ownerId, wallet.createdAt);
+  async create(owner: SubjectReference): Promise<Wallet> {
+    const wallet: Wallet = { id: randomUUID(), owner, createdAt: now() };
+    this.p.db.prepare(`
+      INSERT INTO business_wallets (id, owner_type, owner_id, created_at)
+      VALUES (?, ?, ?, ?)
+    `).run(wallet.id, owner.type, owner.id, wallet.createdAt);
     return wallet;
   }
   async findById(id: BusinessId): Promise<Wallet | null> {
     const row = this.p.db.prepare("SELECT * FROM business_wallets WHERE id = ?").get(id);
     return row ? mapWallet(row as Row) : null;
   }
-  async listByOwner(ownerId: string): Promise<Wallet[]> {
-    return (this.p.db.prepare("SELECT * FROM business_wallets WHERE owner_id = ? ORDER BY created_at").all(ownerId) as Row[]).map(mapWallet);
+  async listByOwner(owner: SubjectReference): Promise<Wallet[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_wallets WHERE owner_type = ? AND owner_id = ? ORDER BY created_at
+    `).all(owner.type, owner.id) as Row[]).map(mapWallet);
   }
 }
 
 class SQLiteLedgerRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
-  async transact(input: { transaction: Omit<LedgerTransaction, "id" | "createdAt">; entries: Array<Omit<LedgerEntry, "id" | "transactionId" | "createdAt">> }): Promise<{ transaction: LedgerTransaction; entries: LedgerEntry[] }> {
-    return this.p.db.transaction(() => {
-      const transaction: LedgerTransaction = { id: randomUUID(), createdAt: now(), ...input.transaction };
-      this.p.db.prepare("INSERT INTO business_ledger_transactions VALUES (?, ?, ?, ?, ?)").run(
-        transaction.id, transaction.reason, transaction.referenceType ?? null, transaction.referenceId ?? null, transaction.createdAt
-      );
-      const entries: LedgerEntry[] = [];
-      for (const raw of input.entries) {
-        const entry: LedgerEntry = { id: randomUUID(), transactionId: transaction.id, createdAt: now(), ...raw };
-        this.p.db.prepare("INSERT INTO business_ledger_entries VALUES (?, ?, ?, ?, ?, ?)").run(
-          entry.id, entry.transactionId, entry.walletId, entry.currencyId, entry.amount, entry.createdAt
-        );
-        const current = this.p.db.prepare("SELECT amount FROM business_balances WHERE wallet_id = ? AND currency_id = ?").get(entry.walletId, entry.currencyId) as { amount: string } | undefined;
-        const next = (BigInt(current?.amount ?? "0") + BigInt(entry.amount)).toString();
-        this.p.db.prepare(`
-          INSERT INTO business_balances (wallet_id, currency_id, amount)
-          VALUES (?, ?, ?)
-          ON CONFLICT(wallet_id, currency_id) DO UPDATE SET amount = excluded.amount
-        `).run(entry.walletId, entry.currencyId, next);
-        entries.push(entry);
+  async transact(input: {
+    transaction: Omit<LedgerTransaction, "id" | "createdAt">;
+    entries: Array<Omit<LedgerEntry, "id" | "transactionId" | "createdAt">>;
+    allowNegativeBalances?: boolean;
+  }): Promise<{ transaction: LedgerTransaction; entries: LedgerEntry[] }> {
+    if (input.transaction.idempotencyKey) {
+      const existing = this.findTransactionByIdempotencyKey(input.transaction.idempotencyKey);
+      if (existing) return existing;
+    }
+
+    const transaction: LedgerTransaction = { id: randomUUID(), createdAt: now(), ...input.transaction };
+    this.p.db.prepare(`
+      INSERT INTO business_ledger_transactions (id, reason, idempotency_key, reference_type, reference_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      transaction.id,
+      transaction.reason,
+      transaction.idempotencyKey ?? null,
+      transaction.referenceType ?? null,
+      transaction.referenceId ?? null,
+      transaction.createdAt
+    );
+
+    const entries: LedgerEntry[] = [];
+    for (const raw of input.entries) {
+      const entry: LedgerEntry = { id: randomUUID(), transactionId: transaction.id, createdAt: now(), ...raw };
+      this.p.db.prepare(`
+        INSERT INTO business_ledger_entries (id, transaction_id, wallet_id, currency_id, amount, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(entry.id, entry.transactionId, entry.walletId, entry.currencyId, entry.amount, entry.createdAt);
+      const current = this.p.db.prepare("SELECT amount FROM business_balances WHERE wallet_id = ? AND currency_id = ?").get(entry.walletId, entry.currencyId) as { amount: string } | undefined;
+      const next = addMinorUnits(current?.amount ?? "0", entry.amount);
+      if (!input.allowNegativeBalances && BigInt(next) < 0n) {
+        throw new Error("negative_balance_not_allowed");
       }
-      return { transaction, entries };
-    })();
+      this.p.db.prepare(`
+        INSERT INTO business_balances (wallet_id, currency_id, amount)
+        VALUES (?, ?, ?)
+        ON CONFLICT(wallet_id, currency_id) DO UPDATE SET amount = excluded.amount
+      `).run(entry.walletId, entry.currencyId, next);
+      entries.push(entry);
+    }
+    return { transaction, entries };
   }
   async listTransactions(): Promise<LedgerTransaction[]> {
     return (this.p.db.prepare("SELECT * FROM business_ledger_transactions ORDER BY created_at DESC").all() as Row[]).map(mapLedgerTransaction);
   }
   async listBalances(walletId: BusinessId): Promise<Balance[]> {
-    return (this.p.db.prepare("SELECT * FROM business_balances WHERE wallet_id = ?").all(walletId) as Row[]).map((row) => ({
-      walletId: row.wallet_id, currencyId: row.currency_id, amount: row.amount
-    }));
+    return (this.p.db.prepare("SELECT * FROM business_balances WHERE wallet_id = ?").all(walletId) as Row[]).map(mapBalance);
+  }
+  async listBalancesByOwner(owner: SubjectReference): Promise<Balance[]> {
+    return this.p.readModels.balancesByOwner(owner);
+  }
+  private findTransactionByIdempotencyKey(idempotencyKey: string): { transaction: LedgerTransaction; entries: LedgerEntry[] } | null {
+    const row = this.p.db.prepare("SELECT * FROM business_ledger_transactions WHERE idempotency_key = ?").get(idempotencyKey);
+    if (!row) return null;
+    const transaction = mapLedgerTransaction(row as Row);
+    const entries = (this.p.db.prepare("SELECT * FROM business_ledger_entries WHERE transaction_id = ? ORDER BY created_at").all(transaction.id) as Row[]).map(mapLedgerEntry);
+    return { transaction, entries };
   }
 }
 
@@ -276,9 +380,10 @@ class SQLiteInventoryRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async createDefinition(input: Omit<InventoryItemDefinition, "id" | "createdAt">): Promise<InventoryItemDefinition> {
     const definition = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_inventory_definitions VALUES (?, ?, ?, ?, ?, ?)").run(
-      definition.id, definition.key, definition.displayName, definition.stackable ? 1 : 0, JSON.stringify(definition.metadata), definition.createdAt
-    );
+    this.p.db.prepare(`
+      INSERT INTO business_inventory_definitions (id, key, display_name, stackable, metadata_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(definition.id, definition.key, definition.displayName, definition.stackable ? 1 : 0, JSON.stringify(definition.metadata), definition.createdAt);
     return definition;
   }
   async findDefinitionById(id: BusinessId): Promise<InventoryItemDefinition | null> {
@@ -287,13 +392,17 @@ class SQLiteInventoryRepository {
   }
   async grant(input: Omit<InventoryItemInstance, "id" | "createdAt">): Promise<InventoryItemInstance> {
     const item = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_inventory_instances VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-      item.id, item.definitionId, item.ownerId, item.quantity, JSON.stringify(item.metadata), item.createdAt, item.revokedAt ?? null
-    );
+    this.p.db.prepare(`
+      INSERT INTO business_inventory_instances (id, definition_id, owner_type, owner_id, quantity, metadata_json, created_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(item.id, item.definitionId, item.owner.type, item.owner.id, item.quantity, JSON.stringify(item.metadata), item.createdAt, item.revokedAt ?? null);
     return item;
   }
-  async listByOwner(ownerId: string): Promise<InventoryItemInstance[]> {
-    return (this.p.db.prepare("SELECT * FROM business_inventory_instances WHERE owner_id = ? AND revoked_at IS NULL").all(ownerId) as Row[]).map(mapInventoryItem);
+  async listByOwner(owner: SubjectReference): Promise<InventoryItemInstance[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_inventory_instances
+      WHERE owner_type = ? AND owner_id = ? AND revoked_at IS NULL
+    `).all(owner.type, owner.id) as Row[]).map(mapInventoryItem);
   }
 }
 
@@ -301,13 +410,18 @@ class SQLiteEntitlementRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async grant(input: Omit<Entitlement, "id" | "createdAt">): Promise<Entitlement> {
     const entitlement = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_entitlements VALUES (?, ?, ?, ?, ?, ?)").run(
-      entitlement.id, entitlement.key, entitlement.subjectId, entitlement.expiresAt ?? null, entitlement.createdAt, entitlement.revokedAt ?? null
-    );
+    this.p.db.prepare(`
+      INSERT INTO business_entitlements (id, key, subject_type, subject_id, expires_at, created_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(entitlement.id, entitlement.key, entitlement.subject.type, entitlement.subject.id, entitlement.expiresAt ?? null, entitlement.createdAt, entitlement.revokedAt ?? null);
     return entitlement;
   }
-  async listBySubject(subjectId: string): Promise<Entitlement[]> {
-    return (this.p.db.prepare("SELECT * FROM business_entitlements WHERE subject_id = ? AND revoked_at IS NULL").all(subjectId) as Row[]).map(mapEntitlement);
+  async listBySubject(subject: SubjectReference): Promise<Entitlement[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_entitlements
+      WHERE subject_type = ? AND subject_id = ? AND revoked_at IS NULL
+      ORDER BY created_at DESC
+    `).all(subject.type, subject.id) as Row[]).map(mapEntitlement);
   }
   async revoke(id: BusinessId, revokedAt = now()): Promise<void> {
     this.p.db.prepare("UPDATE business_entitlements SET revoked_at = ? WHERE id = ?").run(revokedAt, id);
@@ -318,9 +432,10 @@ class SQLiteProductRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Product, "id" | "createdAt">): Promise<Product> {
     const product = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_products VALUES (?, ?, ?, ?, ?, ?)").run(
-      product.id, product.key, product.displayName, JSON.stringify(product.grants), stringifyPolicySet(product.policies), product.createdAt
-    );
+    this.p.db.prepare(`
+      INSERT INTO business_products (id, key, display_name, grants_json, policies_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(product.id, product.key, product.displayName, JSON.stringify(product.grants), stringifyPolicySet(product.policies), product.createdAt);
     return product;
   }
   async findById(id: BusinessId): Promise<Product | null> {
@@ -336,9 +451,13 @@ class SQLitePlanRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Plan, "id" | "createdAt">): Promise<Plan> {
     const plan = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_plans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    this.p.db.prepare(`
+      INSERT INTO business_plans (id, key, group_key, display_name, price_currency_id, price_amount, duration_days, grants_json, policies_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
       plan.id,
       plan.key,
+      plan.groupKey ?? null,
       plan.displayName,
       plan.priceCurrencyId ?? null,
       plan.priceAmount ?? null,
@@ -362,13 +481,34 @@ class SQLiteSubscriptionRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Subscription, "id">): Promise<Subscription> {
     const subscription = { id: randomUUID(), ...input };
-    this.p.db.prepare("INSERT INTO business_subscriptions VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-      subscription.id, subscription.subjectId, subscription.planId, subscription.status, subscription.startsAt, subscription.expiresAt ?? null, subscription.cancelledAt ?? null
+    this.p.db.prepare(`
+      INSERT INTO business_subscriptions (id, subject_type, subject_id, plan_id, status, starts_at, expires_at, cancelled_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      subscription.id,
+      subscription.subject.type,
+      subscription.subject.id,
+      subscription.planId,
+      subscription.status,
+      subscription.startsAt,
+      subscription.expiresAt ?? null,
+      subscription.cancelledAt ?? null
     );
     return subscription;
   }
-  async listBySubject(subjectId: string): Promise<Subscription[]> {
-    return (this.p.db.prepare("SELECT * FROM business_subscriptions WHERE subject_id = ? ORDER BY starts_at DESC").all(subjectId) as Row[]).map(mapSubscription);
+  async listBySubject(subject: SubjectReference): Promise<Subscription[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_subscriptions
+      WHERE subject_type = ? AND subject_id = ?
+      ORDER BY starts_at DESC
+    `).all(subject.type, subject.id) as Row[]).map(mapSubscription);
+  }
+  async listActiveBySubject(subject: SubjectReference): Promise<Subscription[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_subscriptions
+      WHERE subject_type = ? AND subject_id = ? AND status = 'active'
+      ORDER BY starts_at DESC
+    `).all(subject.type, subject.id) as Row[]).map(mapSubscription);
   }
   async updateStatus(id: BusinessId, status: Subscription["status"], cancelledAt?: string): Promise<Subscription> {
     this.p.db.prepare("UPDATE business_subscriptions SET status = ?, cancelled_at = ? WHERE id = ?").run(status, cancelledAt ?? null, id);
@@ -380,7 +520,10 @@ class SQLiteCouponRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Coupon, "id" | "redeemedCount" | "createdAt">): Promise<Coupon> {
     const coupon = { id: randomUUID(), redeemedCount: 0, createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_coupons VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    this.p.db.prepare(`
+      INSERT INTO business_coupons (id, code, effects_json, max_redemptions, redeemed_count, expires_at, policies_json, created_at, disabled_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
       coupon.id,
       coupon.code,
       JSON.stringify(coupon.effects),
@@ -397,9 +540,12 @@ class SQLiteCouponRepository {
     const row = this.p.db.prepare("SELECT * FROM business_coupons WHERE code = ?").get(code);
     return row ? mapCoupon(row as Row) : null;
   }
-  async countRedemptions(input: { couponId: BusinessId; subjectId?: string }): Promise<number> {
-    const row = input.subjectId
-      ? this.p.db.prepare("SELECT COUNT(*) AS count FROM business_coupon_redemptions WHERE coupon_id = ? AND subject_id = ?").get(input.couponId, input.subjectId)
+  async countRedemptions(input: { couponId: BusinessId; subject?: SubjectReference }): Promise<number> {
+    const row = input.subject
+      ? this.p.db.prepare(`
+          SELECT COUNT(*) AS count FROM business_coupon_redemptions
+          WHERE coupon_id = ? AND subject_type = ? AND subject_id = ?
+        `).get(input.couponId, input.subject.type, input.subject.id)
       : this.p.db.prepare("SELECT COUNT(*) AS count FROM business_coupon_redemptions WHERE coupon_id = ?").get(input.couponId);
     return Number((row as { count: number }).count);
   }
@@ -407,9 +553,12 @@ class SQLiteCouponRepository {
     this.p.db.prepare("UPDATE business_coupons SET redeemed_count = redeemed_count + 1 WHERE id = ?").run(id);
     return mapCoupon(this.p.db.prepare("SELECT * FROM business_coupons WHERE id = ?").get(id) as Row);
   }
-  async recordRedemption(couponId: BusinessId, subjectId: string): Promise<CouponRedemption> {
-    const redemption = { id: randomUUID(), couponId, subjectId, createdAt: now() };
-    this.p.db.prepare("INSERT INTO business_coupon_redemptions VALUES (?, ?, ?, ?)").run(redemption.id, redemption.couponId, redemption.subjectId, redemption.createdAt);
+  async recordRedemption(couponId: BusinessId, subject: SubjectReference): Promise<CouponRedemption> {
+    const redemption = { id: randomUUID(), couponId, subject, createdAt: now() };
+    this.p.db.prepare(`
+      INSERT INTO business_coupon_redemptions (id, coupon_id, subject_type, subject_id, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(redemption.id, redemption.couponId, redemption.subject.type, redemption.subject.id, redemption.createdAt);
     return redemption;
   }
 }
@@ -418,14 +567,10 @@ class SQLiteGiftCardRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<GiftCard, "id" | "createdAt" | "redeemedAt">): Promise<GiftCard> {
     const giftCard = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_gift_cards VALUES (?, ?, ?, ?, ?, ?, NULL)").run(
-      giftCard.id,
-      giftCard.code,
-      giftCard.couponId,
-      giftCard.prepaidValue ?? null,
-      stringifyPolicySet(giftCard.policies),
-      giftCard.createdAt
-    );
+    this.p.db.prepare(`
+      INSERT INTO business_gift_cards (id, code, coupon_id, prepaid_value, policies_json, created_at, redeemed_at)
+      VALUES (?, ?, ?, ?, ?, ?, NULL)
+    `).run(giftCard.id, giftCard.code, giftCard.couponId, giftCard.prepaidValue ?? null, stringifyPolicySet(giftCard.policies), giftCard.createdAt);
     return giftCard;
   }
   async findByCode(code: string): Promise<GiftCard | null> {
@@ -438,19 +583,120 @@ class SQLiteGiftCardRepository {
   }
 }
 
+class SQLiteIdempotencyRepository {
+  constructor(private readonly p: SQLiteBusinessPersistence) {}
+  async find(scope: string, key: string): Promise<IdempotencyRecord | null> {
+    const row = this.p.db.prepare("SELECT * FROM business_idempotency WHERE scope = ? AND key = ?").get(scope, key);
+    return row ? mapIdempotency(row as Row) : null;
+  }
+  async create(input: Pick<IdempotencyRecord, "scope" | "key" | "status">): Promise<IdempotencyRecord> {
+    const record: IdempotencyRecord = { ...input, createdAt: now() };
+    this.p.db.prepare(`
+      INSERT INTO business_idempotency (scope, key, status, response_json, created_at, completed_at)
+      VALUES (?, ?, ?, NULL, ?, NULL)
+    `).run(record.scope, record.key, record.status, record.createdAt);
+    return record;
+  }
+  async complete(scope: string, key: string, responseJson: string): Promise<IdempotencyRecord> {
+    const completedAt = now();
+    this.p.db.prepare(`
+      UPDATE business_idempotency SET status = 'completed', response_json = ?, completed_at = ?
+      WHERE scope = ? AND key = ?
+    `).run(responseJson, completedAt, scope, key);
+    return mapIdempotency(this.p.db.prepare("SELECT * FROM business_idempotency WHERE scope = ? AND key = ?").get(scope, key) as Row);
+  }
+}
+
+class SQLiteBusinessOutboxRepository {
+  constructor(private readonly p: SQLiteBusinessPersistence) {}
+  async append(input: Omit<BusinessOutboxEvent, "id" | "createdAt" | "dispatchedAt">): Promise<BusinessOutboxEvent> {
+    const event: BusinessOutboxEvent = { id: randomUUID(), createdAt: now(), ...input };
+    this.p.db.prepare(`
+      INSERT INTO business_outbox (id, type, payload_json, actor_type, actor_id, created_at, dispatched_at)
+      VALUES (?, ?, ?, ?, ?, ?, NULL)
+    `).run(event.id, event.type, JSON.stringify(event.payload), event.actor?.type ?? null, event.actor?.id ?? null, event.createdAt);
+    return event;
+  }
+  async listPending(limit = 100): Promise<BusinessOutboxEvent[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_outbox WHERE dispatched_at IS NULL ORDER BY created_at LIMIT ?
+    `).all(limit) as Row[]).map(mapOutboxEvent);
+  }
+  async markDispatched(id: BusinessId, dispatchedAt = now()): Promise<void> {
+    this.p.db.prepare("UPDATE business_outbox SET dispatched_at = ? WHERE id = ?").run(dispatchedAt, id);
+  }
+  async countPending(): Promise<number> {
+    const row = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_outbox WHERE dispatched_at IS NULL").get();
+    return Number((row as { count: number }).count);
+  }
+}
+
+class SQLiteBusinessReadModelRepository {
+  constructor(private readonly p: SQLiteBusinessPersistence) {}
+  async balancesByOwner(owner: SubjectReference): Promise<Balance[]> {
+    return (this.p.db.prepare(`
+      SELECT b.wallet_id, b.currency_id, b.amount
+      FROM business_balances b
+      JOIN business_wallets w ON w.id = b.wallet_id
+      WHERE w.owner_type = ? AND w.owner_id = ?
+      ORDER BY b.currency_id
+    `).all(owner.type, owner.id) as Row[]).map(mapBalance);
+  }
+  async activeEntitlements(subject: SubjectReference): Promise<Entitlement[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_entitlements
+      WHERE subject_type = ? AND subject_id = ? AND revoked_at IS NULL
+        AND (expires_at IS NULL OR expires_at > ?)
+      ORDER BY created_at DESC
+    `).all(subject.type, subject.id, now()) as Row[]).map(mapEntitlement);
+  }
+  async activeSubscriptions(subject: SubjectReference): Promise<Subscription[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_subscriptions
+      WHERE subject_type = ? AND subject_id = ? AND status = 'active'
+        AND (expires_at IS NULL OR expires_at > ?)
+      ORDER BY starts_at DESC
+    `).all(subject.type, subject.id, now()) as Row[]).map(mapSubscription);
+  }
+  async couponStats(couponId: BusinessId): Promise<{ couponId: BusinessId; redemptions: number }> {
+    const row = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_coupon_redemptions WHERE coupon_id = ?").get(couponId);
+    return { couponId, redemptions: Number((row as { count: number }).count) };
+  }
+  async diagnostics(): Promise<BusinessDiagnosticsSnapshot> {
+    const recent = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_ledger_transactions").get() as { count: number };
+    const denials = this.p.db.prepare(`
+      SELECT json_extract(payload_json, '$.action') AS action, COUNT(*) AS count
+      FROM business_outbox
+      WHERE type = 'business.policy.denied'
+      GROUP BY action
+    `).all() as Array<{ action: string | null; count: number }>;
+    return {
+      outboxPending: await this.p.outbox.countPending(),
+      recentLedgerTransactions: Number(recent.count),
+      policyDenialsByAction: Object.fromEntries(denials.map((row) => [row.action ?? "unknown", Number(row.count)]))
+    };
+  }
+}
+
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
 const parseGrants = (row: Row): Grant[] => JSON.parse(row.grants_json);
 const parsePolicySet = (row: Row): BusinessPolicySet | undefined => row.policies_json ? JSON.parse(row.policies_json) : undefined;
 const stringifyPolicySet = (policies: BusinessPolicySet | undefined): string | null => policies ? JSON.stringify(policies) : null;
+const subjectFromRow = (row: Row, prefix: "subject" | "owner" | "actor"): SubjectReference => ({ type: row[`${prefix}_type`] ?? "user", id: row[`${prefix}_id`] });
+const optionalSubjectFromRow = (row: Row, prefix: "actor"): SubjectReference | undefined => row[`${prefix}_id`] ? subjectFromRow(row, prefix) : undefined;
 const mapCurrency = (row: Row): Currency => ({ id: row.id, code: row.code, displayName: row.display_name, decimals: row.decimals, transferable: Boolean(row.transferable), createdAt: row.created_at });
-const mapWallet = (row: Row): Wallet => ({ id: row.id, ownerId: row.owner_id, createdAt: row.created_at });
-const mapLedgerTransaction = (row: Row): LedgerTransaction => ({ id: row.id, reason: row.reason, referenceType: row.reference_type ?? undefined, referenceId: row.reference_id ?? undefined, createdAt: row.created_at });
+const mapWallet = (row: Row): Wallet => ({ id: row.id, owner: subjectFromRow(row, "owner"), createdAt: row.created_at });
+const mapBalance = (row: Row): Balance => ({ walletId: row.wallet_id, currencyId: row.currency_id, amount: row.amount });
+const mapLedgerTransaction = (row: Row): LedgerTransaction => ({ id: row.id, reason: row.reason, idempotencyKey: row.idempotency_key ?? undefined, referenceType: row.reference_type ?? undefined, referenceId: row.reference_id ?? undefined, createdAt: row.created_at });
+const mapLedgerEntry = (row: Row): LedgerEntry => ({ id: row.id, transactionId: row.transaction_id, walletId: row.wallet_id, currencyId: row.currency_id, amount: row.amount, createdAt: row.created_at });
 const mapInventoryDefinition = (row: Row): InventoryItemDefinition => ({ id: row.id, key: row.key, displayName: row.display_name, stackable: Boolean(row.stackable), metadata: JSON.parse(row.metadata_json), createdAt: row.created_at });
-const mapInventoryItem = (row: Row): InventoryItemInstance => ({ id: row.id, definitionId: row.definition_id, ownerId: row.owner_id, quantity: row.quantity, metadata: JSON.parse(row.metadata_json), createdAt: row.created_at, revokedAt: row.revoked_at ?? undefined });
-const mapEntitlement = (row: Row): Entitlement => ({ id: row.id, key: row.key, subjectId: row.subject_id, expiresAt: row.expires_at ?? undefined, createdAt: row.created_at, revokedAt: row.revoked_at ?? undefined });
+const mapInventoryItem = (row: Row): InventoryItemInstance => ({ id: row.id, definitionId: row.definition_id, owner: subjectFromRow(row, "owner"), quantity: row.quantity, metadata: JSON.parse(row.metadata_json), createdAt: row.created_at, revokedAt: row.revoked_at ?? undefined });
+const mapEntitlement = (row: Row): Entitlement => ({ id: row.id, key: row.key, subject: subjectFromRow(row, "subject"), expiresAt: row.expires_at ?? undefined, createdAt: row.created_at, revokedAt: row.revoked_at ?? undefined });
 const mapProduct = (row: Row): Product => ({ id: row.id, key: row.key, displayName: row.display_name, grants: parseGrants(row), policies: parsePolicySet(row), createdAt: row.created_at });
-const mapPlan = (row: Row): Plan => ({ id: row.id, key: row.key, displayName: row.display_name, priceCurrencyId: row.price_currency_id ?? undefined, priceAmount: row.price_amount ?? undefined, durationDays: row.duration_days ?? undefined, grants: parseGrants(row), policies: parsePolicySet(row), createdAt: row.created_at });
-const mapSubscription = (row: Row): Subscription => ({ id: row.id, subjectId: row.subject_id, planId: row.plan_id, status: row.status, startsAt: row.starts_at, expiresAt: row.expires_at ?? undefined, cancelledAt: row.cancelled_at ?? undefined });
+const mapPlan = (row: Row): Plan => ({ id: row.id, key: row.key, groupKey: row.group_key ?? undefined, displayName: row.display_name, priceCurrencyId: row.price_currency_id ?? undefined, priceAmount: row.price_amount ?? undefined, durationDays: row.duration_days ?? undefined, grants: parseGrants(row), policies: parsePolicySet(row), createdAt: row.created_at });
+const mapSubscription = (row: Row): Subscription => ({ id: row.id, subject: subjectFromRow(row, "subject"), planId: row.plan_id, status: row.status, startsAt: row.starts_at, expiresAt: row.expires_at ?? undefined, cancelledAt: row.cancelled_at ?? undefined });
 const mapCoupon = (row: Row): Coupon => ({ id: row.id, code: row.code, effects: JSON.parse(row.effects_json), maxRedemptions: row.max_redemptions ?? undefined, redeemedCount: row.redeemed_count, expiresAt: row.expires_at ?? undefined, policies: parsePolicySet(row), createdAt: row.created_at, disabledAt: row.disabled_at ?? undefined });
 const mapGiftCard = (row: Row): GiftCard => ({ id: row.id, code: row.code, couponId: row.coupon_id, prepaidValue: row.prepaid_value ?? undefined, policies: parsePolicySet(row), createdAt: row.created_at, redeemedAt: row.redeemed_at ?? undefined });
+const mapIdempotency = (row: Row): IdempotencyRecord => ({ scope: row.scope, key: row.key, status: row.status, responseJson: row.response_json ?? undefined, createdAt: row.created_at, completedAt: row.completed_at ?? undefined });
+const mapOutboxEvent = (row: Row): BusinessOutboxEvent => ({ id: row.id, type: row.type, payload: JSON.parse(row.payload_json), actor: optionalSubjectFromRow(row, "actor"), createdAt: row.created_at, dispatchedAt: row.dispatched_at ?? undefined });

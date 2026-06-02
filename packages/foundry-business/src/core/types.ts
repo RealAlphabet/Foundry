@@ -1,6 +1,15 @@
 export type BusinessId = string;
 export type ISODateString = string;
 
+export interface SubjectReference {
+  type: string;
+  id: string;
+}
+
+export interface AmountPolicy {
+  maxDigits: number;
+}
+
 export interface Currency {
   id: BusinessId;
   code: string;
@@ -12,7 +21,7 @@ export interface Currency {
 
 export interface Wallet {
   id: BusinessId;
-  ownerId: string;
+  owner: SubjectReference;
   createdAt: ISODateString;
 }
 
@@ -25,6 +34,7 @@ export interface Balance {
 export interface LedgerTransaction {
   id: BusinessId;
   reason: string;
+  idempotencyKey?: string;
   referenceType?: string;
   referenceId?: string;
   createdAt: ISODateString;
@@ -51,7 +61,7 @@ export interface InventoryItemDefinition {
 export interface InventoryItemInstance {
   id: BusinessId;
   definitionId: BusinessId;
-  ownerId: string;
+  owner: SubjectReference;
   quantity: number;
   metadata: Record<string, unknown>;
   createdAt: ISODateString;
@@ -61,7 +71,7 @@ export interface InventoryItemInstance {
 export interface Entitlement {
   id: BusinessId;
   key: string;
-  subjectId: string;
+  subject: SubjectReference;
   expiresAt?: ISODateString;
   createdAt: ISODateString;
   revokedAt?: ISODateString;
@@ -99,6 +109,7 @@ export interface Product {
 export interface Plan {
   id: BusinessId;
   key: string;
+  groupKey?: string;
   displayName: string;
   priceCurrencyId?: BusinessId;
   priceAmount?: string;
@@ -112,7 +123,7 @@ export type SubscriptionStatus = "active" | "cancelled" | "expired";
 
 export interface Subscription {
   id: BusinessId;
-  subjectId: string;
+  subject: SubjectReference;
   planId: BusinessId;
   status: SubscriptionStatus;
   startsAt: ISODateString;
@@ -140,7 +151,7 @@ export interface Coupon {
 export interface CouponRedemption {
   id: BusinessId;
   couponId: BusinessId;
-  subjectId: string;
+  subject: SubjectReference;
   createdAt: ISODateString;
 }
 
@@ -152,4 +163,28 @@ export interface GiftCard {
   policies?: BusinessPolicySet;
   createdAt: ISODateString;
   redeemedAt?: ISODateString;
+}
+
+export interface IdempotencyRecord {
+  scope: string;
+  key: string;
+  status: "started" | "completed";
+  responseJson?: string;
+  createdAt: ISODateString;
+  completedAt?: ISODateString;
+}
+
+export interface BusinessOutboxEvent {
+  id: BusinessId;
+  type: string;
+  payload: Record<string, unknown>;
+  actor?: SubjectReference;
+  createdAt: ISODateString;
+  dispatchedAt?: ISODateString;
+}
+
+export interface BusinessDiagnosticsSnapshot {
+  outboxPending: number;
+  recentLedgerTransactions: number;
+  policyDenialsByAction: Record<string, number>;
 }
