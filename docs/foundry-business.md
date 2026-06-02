@@ -591,6 +591,33 @@ Il montre :
 - comment executer une transaction multi-repositories ;
 - comment observer les timings repositories.
 
+## Examples
+
+```txt
+examples/foundry-business-observability
+```
+
+Montre :
+
+- observability custom ;
+- health checks ;
+- diagnostics ;
+- transaction multi-repositories.
+
+```txt
+examples/foundry-business-pricing-adapters
+```
+
+Montre :
+
+- options d'acquisition wallet-only ;
+- choix entre plusieurs currencies ;
+- prix externe via `payment.price` ;
+- quote immutable ;
+- fake payment adapter ;
+- webhook simule ;
+- settlement idempotent.
+
 ## API utilisateur
 
 ```txt
