@@ -303,7 +303,6 @@ export class SQLiteDataStore implements DataStore {
   ): Promise<MigrationStepPlan[]> {
     const selected = selectUpMigrations(migrations, input);
     const batch = this.nextMigrationBatch();
-    const context = new SQLiteMigrationContext(this);
     const steps: MigrationStepPlan[] = [];
 
     for (const migration of selected) {
@@ -339,7 +338,7 @@ export class SQLiteDataStore implements DataStore {
         continue;
       }
 
-      await migration.up(context);
+      await migration.up(new SQLiteMigrationContext(this, migration.id, "up"));
       this.recordExplicitMigration(migration, batch);
     }
 
@@ -356,7 +355,6 @@ export class SQLiteDataStore implements DataStore {
     }
 
     const selected = selectDownMigrations(migrations, this.appliedExplicitMigrationIds(), input);
-    const context = new SQLiteMigrationContext(this);
     const steps: MigrationStepPlan[] = [];
 
     for (const migration of selected) {
@@ -391,7 +389,7 @@ export class SQLiteDataStore implements DataStore {
         continue;
       }
 
-      await migration.down(context);
+      await migration.down(new SQLiteMigrationContext(this, migration.id, "down"));
       this.db
         .prepare("UPDATE foundry_data_migrations SET status = 'rolled_back', rolled_back_at = ? WHERE id = ?")
         .run(new Date().toISOString(), migration.id);
@@ -457,7 +455,20 @@ export class SQLiteDataStore implements DataStore {
 }
 
 class SQLiteMigrationContext implements MigrationContext {
-  constructor(private readonly store: SQLiteDataStore) {}
+  readonly execution: import("../core/migrations.js").MigrationExecutionContext;
+
+  constructor(
+    private readonly store: SQLiteDataStore,
+    migrationId: string,
+    direction: "up" | "down"
+  ) {
+    this.execution = {
+      migrationId,
+      direction,
+      adapterName: "sqlite",
+      capabilities: store.capabilities
+    };
+  }
 
   async renameCollection(from: string, to: string): Promise<void> {
     this.store.db.exec(`ALTER TABLE ${quoteIdentifier(from)} RENAME TO ${quoteIdentifier(to)}`);
@@ -550,14 +561,17 @@ class SQLiteMigrationContext implements MigrationContext {
         available: "sqlite"
       });
     }
-    return work(new SQLiteRawMigrationContext(this.store.db) as unknown as TAdapter);
+    return work(new SQLiteRawMigrationContext(this.store.db, this.execution) as unknown as TAdapter);
   }
 }
 
 class SQLiteRawMigrationContext implements SQLiteRawMigrationAdapter {
   readonly adapterName = "sqlite" as const;
 
-  constructor(private readonly db: SQLiteDatabase) {}
+  constructor(
+    private readonly db: SQLiteDatabase,
+    readonly execution: import("../core/migrations.js").MigrationExecutionContext
+  ) {}
 
   async sql(statement: string, params: readonly unknown[] = []): Promise<void> {
     this.db.prepare(statement).run(...params);

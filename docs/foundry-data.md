@@ -261,6 +261,60 @@ Si MongoDB doit faire un update document par document, l'adapter le fait.
 
 Si un moteur ne supporte pas nativement un rename/drop, c'est a l'adapter de l'emuler avec sa meilleure strategie : rebuild, copy-on-write, batch update, ou refus explicite si la garantie n'est pas disponible.
 
+## Contexte d'execution
+
+Chaque migration explicite recoit son propre `MigrationContext`.
+
+Ce contexte est cree par l'adapter pour une seule etape :
+
+```txt
+open transaction/session/connection
+create ctx for migration id
+run migration.up(ctx) or migration.down(ctx)
+record migration status
+commit or rollback
+```
+
+Le contexte expose :
+
+```ts
+ctx.execution.migrationId
+ctx.execution.direction
+ctx.execution.adapterName
+ctx.execution.capabilities
+```
+
+Exemple :
+
+```ts
+defineMigration({
+  id: "2026_06_02_001_backfill_profiles",
+  async up(ctx) {
+    console.log(ctx.execution.migrationId);
+    console.log(ctx.execution.adapterName);
+
+    await ctx.transformRecords(profileEntity, mapper);
+  },
+  async down() {}
+});
+```
+
+L'adapter n'a pas a deviner si plusieurs operations appartiennent a la meme migration : toutes les operations appelees via ce `ctx` appartiennent a cette etape.
+
+Pour SQLite, ce contexte utilise la connexion active et la transaction active.
+
+Pour PostgreSQL, ce serait un client transactionnel.
+
+Pour MongoDB, ce serait une session.
+
+Le raw adapter recoit le meme scope :
+
+```ts
+await ctx.raw<SQLiteRawMigrationAdapter, void>("sqlite", async (sqlite) => {
+  console.log(sqlite.execution.migrationId);
+});
+```
+
 ## transformRecords
 
 `transformRecords` sert aux migrations de donnees.
@@ -301,7 +355,7 @@ await ctx.transformRecords(
 
 Fonctionnement :
 
-1. l'adapter lit les records de l'entite ;
+1. l'adapter lit les records de l'entite dans le contexte d'execution actif ;
 2. il appelle le mapper pour chaque record ;
 3. si le mapper retourne un patch, le record est mis a jour ;
 4. si le mapper retourne `null`, `undefined` ou un objet vide, le record est ignore.

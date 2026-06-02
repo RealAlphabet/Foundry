@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EntityDefinition, EntityFields } from "./entity.js";
 import { FoundryDataError } from "./errors.js";
+import type { DataAdapterCapabilities } from "./types.js";
 
 export type MigrationDirection = "up" | "down";
 export type MigrationStepKind = "entity" | "explicit";
@@ -53,9 +54,18 @@ export interface TransformRecordsOptions {
 
 export interface AdapterRawMigrationContext {
   readonly adapterName: string;
+  readonly execution: MigrationExecutionContext;
+}
+
+export interface MigrationExecutionContext {
+  readonly migrationId: string;
+  readonly direction: MigrationDirection;
+  readonly adapterName: string;
+  readonly capabilities: DataAdapterCapabilities;
 }
 
 export interface MigrationContext {
+  readonly execution: MigrationExecutionContext;
   renameCollection(from: string, to: string): Promise<void>;
   addField(input: FieldMigrationInput): Promise<void>;
   renameField(input: RenameFieldMigrationInput): Promise<void>;

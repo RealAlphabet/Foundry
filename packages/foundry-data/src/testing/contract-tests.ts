@@ -237,10 +237,15 @@ export function registerDataRepositoryContractTests(adapter: DataContractTestAda
           id: "2026_06_02_001_profile_v2",
           description: "Rename displayName to fullName and drop legacyCode",
           async up(ctx) {
+            assert.equal(ctx.execution.migrationId, "2026_06_02_001_profile_v2");
+            assert.equal(ctx.execution.direction, "up");
+            assert.equal(typeof ctx.execution.adapterName, "string");
             await ctx.renameField({ target: profileV1Entity, from: "displayName", to: "fullName" });
             await ctx.dropField({ target: profileV1Entity, field: "legacyCode" });
           },
           async down(ctx) {
+            assert.equal(ctx.execution.migrationId, "2026_06_02_001_profile_v2");
+            assert.equal(ctx.execution.direction, "down");
             await ctx.renameField({ target: profileV2Entity, from: "fullName", to: "displayName" });
             await ctx.addField({ target: profileV1Entity, field: "legacyCode" });
           }
@@ -316,6 +321,36 @@ export function registerDataRepositoryContractTests(adapter: DataContractTestAda
       await store.migrate({ migrations, direction: "down", steps: 1 });
       const rolledBack = await store.repo(transformV1Entity).findById(created[0].id);
       assert.equal(rolledBack?.name, "Grace Hopper");
+    } finally {
+      await store.close?.();
+    }
+  });
+
+  test(`${adapter.name}: migration context is scoped per explicit migration`, async () => {
+    const store = await adapter.createStore();
+    try {
+      const seen: string[] = [];
+      const migrations = defineMigrations([
+        defineMigration({
+          id: "2026_06_02_001_scope_a",
+          async up(ctx) {
+            seen.push(`${ctx.execution.direction}:${ctx.execution.migrationId}:${ctx.execution.adapterName}`);
+          },
+          down() {}
+        }),
+        defineMigration({
+          id: "2026_06_02_002_scope_b",
+          async up(ctx) {
+            seen.push(`${ctx.execution.direction}:${ctx.execution.migrationId}:${ctx.execution.adapterName}`);
+          },
+          down() {}
+        })
+      ]);
+
+      await store.migrate({ migrations });
+      assert.equal(seen.length, 2);
+      assert.match(seen[0], /^up:2026_06_02_001_scope_a:/);
+      assert.match(seen[1], /^up:2026_06_02_002_scope_b:/);
     } finally {
       await store.close?.();
     }

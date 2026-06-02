@@ -160,6 +160,7 @@ Regles :
 - ne jamais deviner un rename automatiquement ;
 - les primitives de migration parlent en collections/champs/records, pas en SQL ;
 - l'adapter decide comment appliquer l'operation selon ses capacites ;
+- chaque migration explicite recoit un `MigrationContext` scoped a son `migrationId`, sa direction et la session/transaction active de l'adapter ;
 - `down` exige `steps` ou `target` ;
 - les migrations destructives peuvent etre marquees irreversibles ;
 - dry-run retourne un plan sans executer ;
