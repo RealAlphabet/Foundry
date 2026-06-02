@@ -78,12 +78,16 @@ export interface PriceRepository {
 export interface QuoteRepository {
   create(input: Omit<Quote, "id" | "createdAt">): Promise<Quote>;
   findById(id: BusinessId): Promise<Quote | null>;
+  listBySubject(subject: SubjectReference, options?: { limit?: number; offset?: number }): Promise<Quote[]>;
+  listOpenExpired(now: string, limit?: number): Promise<Quote[]>;
   updateStatus(id: BusinessId, status: QuoteStatus): Promise<Quote>;
 }
 
 export interface PurchaseRepository {
   create(input: Omit<Purchase, "id" | "createdAt">): Promise<Purchase>;
   findById(id: BusinessId): Promise<Purchase | null>;
+  findByQuoteId(quoteId: BusinessId): Promise<Purchase | null>;
+  listBySubject(subject: SubjectReference, options?: { limit?: number; offset?: number }): Promise<Purchase[]>;
   updateStatus(id: BusinessId, status: Purchase["status"], completedAt?: string): Promise<Purchase>;
 }
 

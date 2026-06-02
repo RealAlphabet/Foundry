@@ -262,7 +262,44 @@ Il cree :
 
 Un adapter de paiement futur utilisera cette quote pour creer le checkout provider.
 
-Quand le paiement sera confirme par webhook, l'adapter devra appeler un service Business de settlement dedie. Ce service n'est pas encore implemente, afin de ne pas melanger la primitive Business avec un provider de paiement.
+Quand le paiement est confirme par webhook, l'adapter appelle le settlement serveur :
+
+```ts
+const verified = await stripeAdapter.verifyWebhook(rawWebhookPayload);
+
+if (verified.paid) {
+  await business.services.purchases.settlePayment(verified.quoteId, {
+    idempotencyKey: verified.idempotencyKey,
+    grantWalletsByCurrencyId: {
+      [bonusCurrencyId]: bonusWalletId
+    }
+  });
+}
+```
+
+Le settlement :
+
+- exige une `idempotencyKey` ;
+- refuse une quote expiree ;
+- passe la quote en `completed` ;
+- passe le purchase en `completed` ;
+- applique les grants du produit ;
+- emet `quote.completed`, `purchase.completed` et `product.purchased`.
+
+Le provider ne doit jamais appliquer les grants directement.
+
+Si une quote ouverte expire, un worker peut la nettoyer :
+
+```ts
+await business.services.purchases.expireOpenQuotes({ limit: 100 });
+```
+
+Cela passe la quote en `expired`, annule le purchase associe si necessaire, puis emet :
+
+```txt
+quote.expired
+purchase.failed
+```
 
 Un projet peut injecter son propre `PriceResolver` dans `createBusinessModule(...)` :
 
@@ -289,6 +326,45 @@ createBusinessModule({
 Cela permet de garder les produits stables.
 
 Si le prix `premium.monthly.usd` change demain, les produits n'ont pas besoin d'etre reecrits. Les nouvelles quotes utiliseront la nouvelle valeur resolue, les anciennes gardent leur snapshot.
+
+## Payment provider adapters
+
+Foundry Business expose seulement un contrat d'adapter.
+
+Il ne fournit pas encore Stripe ou PayPal dans le coeur :
+
+```ts
+const stripeAdapter: PaymentProviderAdapter<Buffer> = {
+  name: "stripe",
+  async createCheckout(quote) {
+    const session = await stripe.checkout.sessions.create({
+      client_reference_id: quote.id,
+      metadata: { quoteId: quote.id }
+    });
+
+    return {
+      provider: "stripe",
+      providerReference: session.id,
+      redirectUrl: session.url ?? undefined
+    };
+  },
+  async verifyWebhook(payload) {
+    const event = verifyStripeSignature(payload);
+
+    return {
+      provider: "stripe",
+      providerReference: event.id,
+      quoteId: event.data.object.metadata.quoteId,
+      paid: event.type === "checkout.session.completed",
+      idempotencyKey: `stripe:${event.id}`
+    };
+  }
+};
+```
+
+L'adapter verifie le provider.
+
+Business finalise le droit possede.
 
 ## Transactions et idempotence
 
@@ -397,7 +473,11 @@ Policies standards incluses :
 - `subject.has-active-subscription-in-group` ;
 - `subject.not-has-active-subscription-in-group` ;
 - `plan.only-one-active-per-group` ;
-- `product.requires-entitlement`.
+- `product.requires-entitlement` ;
+- `product.option.requires-entitlement` ;
+- `product.option.available-period` ;
+- `product.option.max-purchases-per-subject` ;
+- `product.option.currency-allowed`.
 
 Une policy custom reste possible :
 
@@ -484,6 +564,14 @@ Le module enregistre :
 - diagnostics `foundry-business` ;
 - events outbox transactionnels.
 
+Les diagnostics Business incluent notamment :
+
+- outbox pending ;
+- quotes ouvertes ;
+- quotes ouvertes deja expirees ;
+- purchases en attente de paiement ;
+- denials de policies par action.
+
 Le worker optionnel peut dispatcher les events outbox :
 
 ```ts
@@ -516,6 +604,8 @@ GET  /business/inventory
 GET  /business/entitlements
 GET  /business/products
 POST /business/products/:id/purchase
+GET  /business/purchases
+GET  /business/quotes
 GET  /business/plans
 GET  /business/subscriptions
 POST /business/subscriptions
@@ -546,6 +636,8 @@ await business.products.purchase("product-id", {
     [ticketsCurrencyId]: ticketsWalletId
   }
 });
+await business.purchases.list({ limit: 20 });
+await business.quotes.list({ limit: 20 });
 await business.subscriptions.create("plan-id", {
   idempotencyKey: "subscribe:user:plan",
   walletsByCurrencyId: {

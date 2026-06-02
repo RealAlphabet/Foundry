@@ -48,6 +48,7 @@ export type BusinessProductPurchaseResult =
 export interface BusinessPlan { id: string; key: string; groupKey?: string; displayName: string; grants: unknown[]; policies?: BusinessPolicySet; createdAt: string }
 export interface BusinessIdempotentRequest { idempotencyKey?: string }
 export interface BusinessGrantDestinationRequest extends BusinessIdempotentRequest { walletsByCurrencyId?: Record<string, string> }
+export interface BusinessPaginationRequest { limit?: number; offset?: number }
 export interface BusinessProductPurchaseRequest extends BusinessIdempotentRequest {
   optionKey: string;
   walletsByCurrencyId?: Record<string, string>;

@@ -418,6 +418,8 @@ Foundry Business dispose maintenant de :
 - entitlements ;
 - products, plans, subscriptions ;
 - acquisition options pour acheter un produit via wallet interne ou quote externe ;
+- settlement idempotent des purchases apres confirmation provider ;
+- expiration des quotes ouvertes ;
 - coupons et gift cards ;
 - un moteur de grants partage ;
 - des policies metier configurables par product, plan, coupon et gift card ;
@@ -555,7 +557,14 @@ Pour une option wallet-only, `products.purchase(...)` debite et applique les gra
 
 Pour une option contenant `payment.price`, `products.purchase(...)` retourne `payment_required` avec une quote snapshottee.
 
-Le settlement provider reste volontairement hors MVP actuel.
+Le settlement provider est separe :
+
+- l'adapter provider verifie le paiement ;
+- Business recoit `settlePayment(quoteId, idempotencyKey)` ;
+- Business applique les grants ;
+- Business marque quote et purchase comme completed.
+
+Les providers ne doivent jamais appliquer les grants eux-memes.
 
 ### Conditions
 
@@ -902,19 +911,26 @@ Completer :
 - business policies lisibles ;
 - clients admin separes des clients user.
 
-### 13. Settlement et payment adapters - priorite haute apres acquisition
+### 13. Settlement et payment adapters - settlement implemente, adapters a venir
 
-La couche acquisition prepare les paiements externes, mais ne finalise pas encore un achat provider.
+La couche acquisition prepare les paiements externes et finalise maintenant un achat provider via settlement idempotent.
+
+Implemente :
+
+- service `purchases.settlePayment(...)` ;
+- quote `completed` ;
+- purchase `completed` ;
+- grants appliques apres confirmation provider ;
+- quote expiree refusee au settlement ;
+- worker `purchases.expireOpenQuotes(...)` ;
+- events `quote.created`, `quote.completed`, `quote.expired`, `purchase.created`, `purchase.payment_required`, `purchase.completed`, `purchase.failed`.
 
 Prochaines etapes :
 
-- ajouter un service de settlement idempotent ;
-- marquer une quote comme completee ;
-- marquer un purchase comme completed ;
-- appliquer les grants apres confirmation provider ;
-- refuser les quotes expirees ;
-- ajouter events `purchase.payment_required`, `purchase.completed`, `quote.expired` ;
-- fournir des adapters plus tard : Stripe, PayPal, Apple, Google Play.
+- fournir des adapters separes : Stripe, PayPal, Apple, Google Play ;
+- definir les exemples webhook complets par provider ;
+- ajouter une reconciliation provider periodique ;
+- ajouter un ecran admin pour purchases/quotes bloquees.
 
 Regle importante :
 

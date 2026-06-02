@@ -67,6 +67,22 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
     } catch (error) { next(error); }
   });
 
+  router.get("/purchases", auth, async (req, res, next) => {
+    try {
+      res.json({
+        purchases: await services.purchases.list(userSubject(req.user!.id), paginationFromQuery(req.query))
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/quotes", auth, async (req, res, next) => {
+    try {
+      res.json({
+        quotes: await services.purchases.quotes(userSubject(req.user!.id), paginationFromQuery(req.query))
+      });
+    } catch (error) { next(error); }
+  });
+
   router.get("/plans", auth, async (_req, res, next) => {
     try { res.json({ plans: await services.subscriptions.plans() }); } catch (error) { next(error); }
   });
@@ -133,6 +149,22 @@ function optionalWalletMap(value: unknown): Record<string, string> | undefined {
     throw new Error("walletsByCurrencyId must be a record of currency ids to wallet ids");
   }
   return Object.fromEntries(entries) as Record<string, string>;
+}
+
+function paginationFromQuery(query: Record<string, unknown>): { limit?: number; offset?: number } {
+  return {
+    limit: optionalInteger(query.limit),
+    offset: optionalInteger(query.offset)
+  };
+}
+
+function optionalInteger(value: unknown): number | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error("Pagination values must be positive integers");
+  }
+  return parsed;
 }
 
 function routeParam(value: string | string[] | undefined): string {

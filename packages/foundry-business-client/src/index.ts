@@ -5,11 +5,14 @@ import type {
   BusinessGrantDestinationRequest,
   BusinessEntitlement,
   BusinessInventoryItem,
+  BusinessPaginationRequest,
   BusinessPlan,
   BusinessPrice,
   BusinessProduct,
   BusinessProductPurchaseRequest,
   BusinessProductPurchaseResult,
+  BusinessPurchase,
+  BusinessQuote,
   BusinessSubscription,
   BusinessWallet
 } from "./types.js";
@@ -86,6 +89,20 @@ export class FoundryBusinessClient {
     }
   };
 
+  purchases = {
+    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessPurchase[]> => {
+      const response = await this.http.request<{ purchases: BusinessPurchase[] }>(withQuery("/business/purchases", options));
+      return response.purchases;
+    }
+  };
+
+  quotes = {
+    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessQuote[]> => {
+      const response = await this.http.request<{ quotes: BusinessQuote[] }>(withQuery("/business/quotes", options));
+      return response.quotes;
+    }
+  };
+
   plans = {
     list: async (): Promise<BusinessPlan[]> => {
       const response = await this.http.request<{ plans: BusinessPlan[] }>("/business/plans");
@@ -128,6 +145,14 @@ export class FoundryBusinessClient {
 
 export function createBusinessClient(options: FoundryBusinessClientOptions): FoundryBusinessClient {
   return new FoundryBusinessClient(options);
+}
+
+function withQuery(path: string, query: BusinessPaginationRequest): string {
+  const params = new URLSearchParams();
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  const rendered = params.toString();
+  return rendered ? `${path}?${rendered}` : path;
 }
 
 export * from "./http.js";

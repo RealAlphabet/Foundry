@@ -37,6 +37,8 @@ import type {
   Product,
   ProductPurchaseResult,
   Purchase,
+  PurchaseSettlement,
+  Quote,
   SubjectReference,
   Subscription,
   Wallet
@@ -281,6 +283,117 @@ export class PriceService {
   }
 }
 
+export class PurchaseService {
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly grants: GrantService,
+    private readonly events: BusinessEventPublisher,
+    private readonly observability: FoundryObservability
+  ) {}
+
+  list(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Purchase[]> {
+    return this.repos.purchases.listBySubject(subject, options);
+  }
+
+  quotes(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Quote[]> {
+    return this.repos.quotes.listBySubject(subject, options);
+  }
+
+  async settlePayment(
+    quoteId: BusinessId,
+    options: { idempotencyKey: string; grantWalletsByCurrencyId?: Record<BusinessId, BusinessId> }
+  ): Promise<PurchaseSettlement> {
+    if (!options.idempotencyKey) {
+      throw new BusinessError("Settlement requires an idempotency key", "settlement_idempotency_key_required");
+    }
+
+    return this.repos.transactions.run(async () => {
+      return this.runIdempotent(`purchase.settle:${quoteId}`, options.idempotencyKey, async () => {
+        const span = this.observability.tracer.startSpan("business.purchase.settle", { quoteId });
+        try {
+          const quote = await this.repos.quotes.findById(quoteId);
+          if (!quote) throw new BusinessError("Quote not found", "quote_not_found");
+
+          if (quote.status === "completed") {
+            const existingPurchase = await this.repos.purchases.findByQuoteId(quote.id);
+            const product = await this.repos.products.findById(quote.productId);
+            if (!existingPurchase || !product) throw new BusinessError("Purchase settlement data is missing", "purchase_settlement_inconsistent");
+            span.end();
+            return { product, purchase: existingPurchase, quote };
+          }
+
+          if (quote.status !== "open") {
+            throw new BusinessError("Quote is not open", "quote_not_open");
+          }
+
+          if (quote.expiresAt <= new Date().toISOString()) {
+            const expired = await this.repos.quotes.updateStatus(quote.id, "expired");
+            await this.events.emit("quote.expired", { quoteId: quote.id, productId: quote.productId }, quote.subject);
+            throw new BusinessError(`Quote expired at ${expired.expiresAt}`, "quote_expired");
+          }
+
+          const purchase = await this.repos.purchases.findByQuoteId(quote.id);
+          if (!purchase) throw new BusinessError("Purchase not found for quote", "purchase_not_found");
+          if (purchase.status !== "payment_required") {
+            throw new BusinessError("Purchase is not waiting for payment", "purchase_not_payment_required");
+          }
+
+          const product = await this.repos.products.findById(quote.productId);
+          if (!product) throw new BusinessError("Product not found", "product_not_found");
+
+          await this.grants.apply(quote.subject, product.grants, {
+            referenceType: "purchase",
+            referenceId: purchase.id,
+            walletsByCurrencyId: options.grantWalletsByCurrencyId
+          });
+
+          const completedAt = new Date().toISOString();
+          const completedQuote = await this.repos.quotes.updateStatus(quote.id, "completed");
+          const completedPurchase = await this.repos.purchases.updateStatus(purchase.id, "completed", completedAt);
+          await this.events.emit("quote.completed", { quoteId: quote.id, purchaseId: purchase.id }, quote.subject);
+          await this.events.emit("purchase.completed", { purchaseId: purchase.id, productId: product.id, quoteId: quote.id }, quote.subject);
+          await this.events.emit("product.purchased", { productId: product.id, purchaseId: purchase.id, optionKey: purchase.optionKey }, quote.subject);
+          this.observability.metrics.increment("foundry.business.purchase.completed", 1, { productId: product.id });
+          span.end();
+          return { product, purchase: completedPurchase, quote: completedQuote };
+        } catch (error) {
+          span.end(error);
+          throw error;
+        }
+      });
+    });
+  }
+
+  async expireOpenQuotes(options: { now?: Date; limit?: number } = {}): Promise<number> {
+    return this.repos.transactions.run(async () => {
+      const expired = await this.repos.quotes.listOpenExpired((options.now ?? new Date()).toISOString(), options.limit);
+      for (const quote of expired) {
+        await this.repos.quotes.updateStatus(quote.id, "expired");
+        const purchase = await this.repos.purchases.findByQuoteId(quote.id);
+        if (purchase?.status === "payment_required") {
+          await this.repos.purchases.updateStatus(purchase.id, "cancelled");
+          await this.events.emit("purchase.failed", { purchaseId: purchase.id, productId: purchase.productId, quoteId: quote.id, reason: "quote_expired" }, quote.subject);
+        }
+        await this.events.emit("quote.expired", { quoteId: quote.id, productId: quote.productId }, quote.subject);
+      }
+      if (expired.length > 0) {
+        this.observability.metrics.increment("foundry.business.quotes.expired", expired.length);
+      }
+      return expired.length;
+    });
+  }
+
+  private async runIdempotent<T>(scope: string, key: string, work: () => Promise<T>): Promise<T> {
+    const existing = await this.repos.idempotency.find(scope, key);
+    if (existing?.status === "completed" && existing.responseJson) return JSON.parse(existing.responseJson) as T;
+    if (existing) throw new BusinessError("Idempotency key is already in progress", "idempotency_in_progress");
+    await this.repos.idempotency.create({ scope, key, status: "started" });
+    const result = await work();
+    await this.repos.idempotency.complete(scope, key, JSON.stringify(result));
+    return result;
+  }
+}
+
 export interface ProductPurchaseOptions extends WalletResolutionContext {
   optionKey: string;
   idempotencyKey?: string;
@@ -355,7 +468,8 @@ export class ProductService {
           repos: this.repos,
           policies: this.policies,
           events: this.events,
-          observability: this.observability
+          observability: this.observability,
+          metadata: { acquisitionOption: option, optionKey: option.key }
         });
 
         if (option.policies) {
@@ -366,7 +480,8 @@ export class ProductService {
             repos: this.repos,
             policies: this.policies,
             events: this.events,
-            observability: this.observability
+            observability: this.observability,
+            metadata: { acquisitionOption: option, optionKey: option.key }
           });
         }
 
@@ -403,6 +518,7 @@ export class ProductService {
             status: "open",
             expiresAt: new Date(Date.now() + (options.quoteTtlMs ?? 15 * 60 * 1000)).toISOString()
           });
+          await this.events.emit("quote.created", { quoteId: quote.id, productId: product.id, optionKey: option.key }, subject);
           const purchase = await this.repos.purchases.create({
             subject,
             productId: product.id,
@@ -411,7 +527,8 @@ export class ProductService {
             status: "payment_required",
             completedAt: undefined
           });
-          await this.events.emit("product.purchase.payment_required", { productId: product.id, purchaseId: purchase.id, quoteId: quote.id }, subject);
+          await this.events.emit("purchase.created", { purchaseId: purchase.id, productId: product.id, optionKey: option.key }, subject);
+          await this.events.emit("purchase.payment_required", { productId: product.id, purchaseId: purchase.id, quoteId: quote.id }, subject);
           this.observability.metrics.increment("foundry.business.product.purchase.payment_required", 1, { productId: product.id });
           return { status: "payment_required", product, purchase, quote };
         }
@@ -424,6 +541,7 @@ export class ProductService {
           status: "completed",
           completedAt: new Date().toISOString()
         });
+        await this.events.emit("purchase.created", { purchaseId: purchase.id, productId: product.id, optionKey: option.key }, subject);
 
         const spendWalletsByCurrencyId = options.spendWalletsByCurrencyId ?? options.walletsByCurrencyId;
         const costEntries = [];
@@ -455,6 +573,7 @@ export class ProductService {
           referenceId: purchase.id,
           walletsByCurrencyId: options.grantWalletsByCurrencyId ?? options.walletsByCurrencyId
         });
+        await this.events.emit("purchase.completed", { purchaseId: purchase.id, productId: product.id }, subject);
         await this.events.emit("product.purchased", { productId: product.id, purchaseId: purchase.id, optionKey: option.key }, subject);
         this.observability.metrics.increment("foundry.business.product.purchased", 1, { productId: product.id });
         return { status: "completed", product, purchase };
@@ -756,6 +875,7 @@ export interface BusinessServices {
   grants: GrantService;
   prices: PriceService;
   products: ProductService;
+  purchases: PurchaseService;
   subscriptions: SubscriptionService;
   coupons: CouponService;
   giftCards: GiftCardService;
@@ -791,6 +911,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
   const entitlements = new EntitlementService(repos, eventPublisher);
   const grants = new GrantService(repos, ledger, inventory, entitlements, amountPolicy, walletResolver);
   const prices = new PriceService(repos, eventPublisher, amountPolicy);
+  const purchases = new PurchaseService(repos, grants, eventPublisher, observability);
   const effects = options.effects ?? createDefaultCouponEffectProcessors({
     applyGrants: (subject, grantsToApply, context) => grants.apply(subject, grantsToApply, context)
   });
@@ -806,6 +927,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
     grants,
     prices,
     products: new ProductService(repos, ledger, grants, eventPublisher, policies, amountPolicy, observability, walletResolver, priceResolver),
+    purchases,
     subscriptions: new SubscriptionService(repos, grants, eventPublisher, policies, amountPolicy, observability),
     coupons,
     giftCards: new GiftCardService(repos, coupons, eventPublisher, policies, amountPolicy, observability),
@@ -827,6 +949,7 @@ async function assertBusinessPolicies(input: {
   policies: BusinessPolicyRegistry;
   events: BusinessEventPublisher;
   observability: FoundryObservability;
+  metadata?: Record<string, unknown>;
 }): Promise<void> {
   const span = input.observability.tracer.startSpan("business.policy.evaluate", {
     action: input.action,
@@ -837,7 +960,8 @@ async function assertBusinessPolicies(input: {
     subject: input.subject,
     target: input.target,
     repositories: input.repos,
-    now: new Date()
+    now: new Date(),
+    metadata: input.metadata
   });
   span.end();
 

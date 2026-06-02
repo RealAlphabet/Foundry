@@ -551,6 +551,22 @@ class SQLiteQuoteRepository {
     const row = this.p.db.prepare("SELECT * FROM business_quotes WHERE id = ?").get(id);
     return row ? mapQuote(row as Row) : null;
   }
+  async listBySubject(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Quote[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_quotes
+      WHERE subject_type = ? AND subject_id = ?
+      ORDER BY created_at DESC
+      LIMIT ? OFFSET ?
+    `).all(subject.type, subject.id, normalizeLimit(options.limit), normalizeOffset(options.offset)) as Row[]).map(mapQuote);
+  }
+  async listOpenExpired(expiresBefore: string, limit = 100): Promise<Quote[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_quotes
+      WHERE status = 'open' AND expires_at <= ?
+      ORDER BY expires_at
+      LIMIT ?
+    `).all(expiresBefore, normalizeLimit(limit)) as Row[]).map(mapQuote);
+  }
   async updateStatus(id: BusinessId, status: Quote["status"]): Promise<Quote> {
     this.p.db.prepare("UPDATE business_quotes SET status = ? WHERE id = ?").run(status, id);
     return mapQuote(this.p.db.prepare("SELECT * FROM business_quotes WHERE id = ?").get(id) as Row);
@@ -580,6 +596,18 @@ class SQLitePurchaseRepository {
   async findById(id: BusinessId): Promise<Purchase | null> {
     const row = this.p.db.prepare("SELECT * FROM business_purchases WHERE id = ?").get(id);
     return row ? mapPurchase(row as Row) : null;
+  }
+  async findByQuoteId(quoteId: BusinessId): Promise<Purchase | null> {
+    const row = this.p.db.prepare("SELECT * FROM business_purchases WHERE quote_id = ?").get(quoteId);
+    return row ? mapPurchase(row as Row) : null;
+  }
+  async listBySubject(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Purchase[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_purchases
+      WHERE subject_type = ? AND subject_id = ?
+      ORDER BY created_at DESC
+      LIMIT ? OFFSET ?
+    `).all(subject.type, subject.id, normalizeLimit(options.limit), normalizeOffset(options.offset)) as Row[]).map(mapPurchase);
   }
   async updateStatus(id: BusinessId, status: Purchase["status"], completedAt?: string): Promise<Purchase> {
     this.p.db.prepare("UPDATE business_purchases SET status = ?, completed_at = ? WHERE id = ?").run(status, completedAt ?? null, id);
@@ -804,6 +832,9 @@ class SQLiteBusinessReadModelRepository {
   }
   async diagnostics(): Promise<BusinessDiagnosticsSnapshot> {
     const recent = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_ledger_transactions").get() as { count: number };
+    const openQuotes = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_quotes WHERE status = 'open'").get() as { count: number };
+    const expiredOpenQuotes = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_quotes WHERE status = 'open' AND expires_at <= ?").get(now()) as { count: number };
+    const paymentRequiredPurchases = this.p.db.prepare("SELECT COUNT(*) AS count FROM business_purchases WHERE status = 'payment_required'").get() as { count: number };
     const denials = this.p.db.prepare(`
       SELECT json_extract(payload_json, '$.action') AS action, COUNT(*) AS count
       FROM business_outbox
@@ -813,6 +844,9 @@ class SQLiteBusinessReadModelRepository {
     return {
       outboxPending: await this.p.outbox.countPending(),
       recentLedgerTransactions: Number(recent.count),
+      openQuotes: Number(openQuotes.count),
+      expiredOpenQuotes: Number(expiredOpenQuotes.count),
+      paymentRequiredPurchases: Number(paymentRequiredPurchases.count),
       policyDenialsByAction: Object.fromEntries(denials.map((row) => [row.action ?? "unknown", Number(row.count)]))
     };
   }
@@ -820,6 +854,14 @@ class SQLiteBusinessReadModelRepository {
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
+const normalizeLimit = (limit: number | undefined): number => {
+  if (!Number.isInteger(limit) || limit === undefined || limit < 1) return 100;
+  return Math.min(limit, 500);
+};
+const normalizeOffset = (offset: number | undefined): number => {
+  if (!Number.isInteger(offset) || offset === undefined || offset < 0) return 0;
+  return offset;
+};
 const parseGrants = (row: Row): Grant[] => JSON.parse(row.grants_json);
 const parseAcquisitionOptions = (row: Row): AcquisitionOption[] | undefined => row.acquisition_options_json ? JSON.parse(row.acquisition_options_json) : undefined;
 const parseAcquisitionRequirements = (row: Row): AcquisitionRequirement[] => JSON.parse(row.requirements_json);

@@ -267,6 +267,145 @@ test("product purchase with payment price creates a quote and does not grant bef
   core.close();
 });
 
+test("payment settlement completes purchase and applies grants idempotently", async () => {
+  const { core, business, services } = setup();
+  await services.prices.create({
+    key: "premium.yearly.usd",
+    currencyCode: "USD",
+    amount: "9900",
+    decimals: 2,
+    active: true
+  });
+  const product = await services.products.create({
+    key: "premium-yearly-payment",
+    displayName: "Premium Yearly",
+    grants: [{ type: "entitlement", key: "Premium", durationDays: 365 }],
+    acquisitionOptions: [
+      {
+        key: "card-usd",
+        requirements: [{ type: "payment.price", priceRef: "premium.yearly.usd" }]
+      }
+    ]
+  });
+  const result = await services.products.purchase(user(), product.id, { optionKey: "card-usd" });
+  assert.equal(result.status, "payment_required");
+
+  const first = await services.purchases.settlePayment(result.quote.id, { idempotencyKey: "stripe:event:1" });
+  const second = await services.purchases.settlePayment(result.quote.id, { idempotencyKey: "stripe:event:1" });
+
+  assert.equal(first.purchase.status, "completed");
+  assert.equal(second.purchase.id, first.purchase.id);
+  assert.equal((await services.entitlements.list(user())).length, 1);
+  assert.equal((await services.purchases.list(user())).length, 1);
+  assert.equal((await services.purchases.quotes(user()))[0]?.status, "completed");
+  const events = await business.outbox.listPending();
+  assert.ok(events.some((event) => event.type === "purchase.completed"));
+  assert.ok(events.some((event) => event.type === "quote.completed"));
+  core.close();
+});
+
+test("expired payment quote cannot be settled and can be expired by worker", async () => {
+  const { core, business, services } = setup();
+  await services.prices.create({
+    key: "expired.usd",
+    currencyCode: "USD",
+    amount: "100",
+    decimals: 2,
+    active: true
+  });
+  const product = await services.products.create({
+    key: "expired-product",
+    displayName: "Expired Product",
+    grants: [{ type: "entitlement", key: "LateAccess" }],
+    acquisitionOptions: [
+      {
+        key: "card-usd",
+        requirements: [{ type: "payment.price", priceRef: "expired.usd" }]
+      }
+    ]
+  });
+  const result = await services.products.purchase(user(), product.id, { optionKey: "card-usd", quoteTtlMs: -1 });
+  assert.equal(result.status, "payment_required");
+
+  await assert.rejects(() => services.purchases.settlePayment(result.quote.id, { idempotencyKey: "provider:late" }), { code: "quote_expired" });
+  assert.equal((await services.purchases.quotes(user()))[0]?.status, "open");
+  assert.equal(await services.purchases.expireOpenQuotes(), 1);
+  assert.equal((await services.purchases.quotes(user()))[0]?.status, "expired");
+  assert.equal((await services.purchases.list(user()))[0]?.status, "cancelled");
+  assert.ok((await business.outbox.listPending()).some((event) => event.type === "purchase.failed"));
+  assert.equal((await services.entitlements.list(user())).length, 0);
+  core.close();
+});
+
+test("purchase policies can limit option purchases per subject", async () => {
+  const { core, services } = setup();
+  const credits = await services.currencies.create({ code: "limited_credits", displayName: "Limited Credits", decimals: 0 });
+  const wallet = await services.wallets.create(user());
+  await services.ledger.transact({
+    reason: "seed",
+    entries: [{ walletId: wallet.id, currencyId: credits.id, amount: "1000" }]
+  });
+  const product = await services.products.create({
+    key: "limited-option",
+    displayName: "Limited Option",
+    grants: [{ type: "entitlement", key: "Limited" }],
+    acquisitionOptions: [
+      {
+        key: "credits",
+        requirements: [{ type: "wallet.currency", currencyId: credits.id, amount: "100" }],
+        policies: { refs: [{ name: "product.option.max-purchases-per-subject", config: { limit: 1 } }] }
+      }
+    ]
+  });
+
+  await services.products.purchase(user(), product.id, {
+    optionKey: "credits",
+    spendWalletsByCurrencyId: { [credits.id]: wallet.id }
+  });
+  await assert.rejects(
+    () =>
+      services.products.purchase(user(), product.id, {
+        optionKey: "credits",
+        spendWalletsByCurrencyId: { [credits.id]: wallet.id }
+      }),
+    { code: "product_option_purchase_limit_reached" }
+  );
+  core.close();
+});
+
+test("purchase policies can restrict wallet currencies per option", async () => {
+  const { core, services } = setup();
+  const credits = await services.currencies.create({ code: "allowed_credits", displayName: "Allowed Credits", decimals: 0 });
+  const tickets = await services.currencies.create({ code: "blocked_tickets", displayName: "Blocked Tickets", decimals: 0 });
+  const wallet = await services.wallets.create(user());
+  await services.ledger.transact({
+    reason: "seed",
+    entries: [{ walletId: wallet.id, currencyId: tickets.id, amount: "5" }]
+  });
+  const product = await services.products.create({
+    key: "currency-policy",
+    displayName: "Currency Policy",
+    grants: [],
+    acquisitionOptions: [
+      {
+        key: "tickets",
+        requirements: [{ type: "wallet.currency", currencyId: tickets.id, amount: "1" }],
+        policies: { refs: [{ name: "product.option.currency-allowed", config: { currencyIds: [credits.id] } }] }
+      }
+    ]
+  });
+
+  await assert.rejects(
+    () =>
+      services.products.purchase(user(), product.id, {
+        optionKey: "tickets",
+        spendWalletsByCurrencyId: { [tickets.id]: wallet.id }
+      }),
+    { code: "product_option_currency_not_allowed" }
+  );
+  core.close();
+});
+
 test("coupon and gift card reuse grant redemption logic", async () => {
   const { core, business, services } = setup();
   const currency = await services.currencies.create({

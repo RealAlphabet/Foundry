@@ -167,6 +167,12 @@ export type ProductPurchaseResult =
   | { status: "completed"; product: Product; purchase: Purchase }
   | { status: "payment_required"; product: Product; purchase: Purchase; quote: Quote };
 
+export interface PurchaseSettlement {
+  product: Product;
+  purchase: Purchase;
+  quote: Quote;
+}
+
 export interface Plan {
   id: BusinessId;
   key: string;
@@ -247,5 +253,8 @@ export interface BusinessOutboxEvent {
 export interface BusinessDiagnosticsSnapshot {
   outboxPending: number;
   recentLedgerTransactions: number;
+  openQuotes: number;
+  expiredOpenQuotes: number;
+  paymentRequiredPurchases: number;
   policyDenialsByAction: Record<string, number>;
 }
