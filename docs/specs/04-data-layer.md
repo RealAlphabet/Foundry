@@ -131,6 +131,42 @@ MVP :
 
 Les migrations destructives doivent etre explicites.
 
+Migrations explicites :
+
+```ts
+defineMigration({
+  id: "2026_06_02_001_rename_field",
+  up: async (ctx) => {
+    await ctx.renameField({
+      target: walletV1Entity,
+      from: "owner",
+      to: "subject",
+      toTarget: walletV2Entity
+    });
+  },
+  down: async (ctx) => {
+    await ctx.renameField({
+      target: walletV2Entity,
+      from: "subject",
+      to: "owner",
+      toTarget: walletV1Entity
+    });
+  }
+});
+```
+
+Regles :
+
+- ne jamais deviner un rename automatiquement ;
+- les primitives de migration parlent en collections/champs/records, pas en SQL ;
+- l'adapter decide comment appliquer l'operation selon ses capacites ;
+- `down` exige `steps` ou `target` ;
+- les migrations destructives peuvent etre marquees irreversibles ;
+- dry-run retourne un plan sans executer ;
+- les migrations reelles prennent un lock ;
+- le checksum d'une migration appliquee ne doit plus changer ;
+- les operations raw adapter-specific sont possibles mais non portables.
+
 ## Pagination
 
 Pagination standard :

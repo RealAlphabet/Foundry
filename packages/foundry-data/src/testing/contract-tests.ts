@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   DataConstraintError,
   DataValidationError,
+  defineMigration,
+  defineMigrations,
   defineEntity,
   field,
   type DataStore
@@ -27,6 +29,44 @@ const accountEntity = defineEntity("contract.account", {
     createdAt: field.datetime()
   },
   indexes: [["subject"], ["status", "createdAt"]]
+});
+
+const profileV1Entity = defineEntity("contract.profile.v1", {
+  collection: "contract_profiles",
+  fields: {
+    id: field.id(),
+    displayName: field.text(),
+    legacyCode: field.text().nullable(),
+    createdAt: field.datetime()
+  }
+});
+
+const profileV2Entity = defineEntity("contract.profile.v2", {
+  collection: "contract_profiles",
+  fields: {
+    id: field.id(),
+    fullName: field.text(),
+    createdAt: field.datetime()
+  }
+});
+
+const transformV1Entity = defineEntity("contract.transform.v1", {
+  collection: "contract_transforms",
+  fields: {
+    id: field.id(),
+    name: field.text(),
+    createdAt: field.datetime()
+  }
+});
+
+const transformV2Entity = defineEntity("contract.transform.v2", {
+  collection: "contract_transforms",
+  fields: {
+    id: field.id(),
+    name: field.text(),
+    normalizedName: field.text().nullable(),
+    createdAt: field.datetime()
+  }
 });
 
 export function registerDataRepositoryContractTests(adapter: DataContractTestAdapter): void {
@@ -177,6 +217,105 @@ export function registerDataRepositoryContractTests(adapter: DataContractTestAda
         [...firstPage.items, ...secondPage.items].map((item) => item.email),
         ["u1@example.test", "u2@example.test", "u3@example.test", "u4@example.test"]
       );
+    } finally {
+      await store.close?.();
+    }
+  });
+
+  test(`${adapter.name}: explicit migrations support dry-run, rename/drop and down`, async () => {
+    const store = await adapter.createStore();
+    try {
+      await store.migrate([profileV1Entity]);
+      const created = await store.repo(profileV1Entity).create({
+        displayName: "Ada",
+        legacyCode: "legacy",
+        createdAt: "2026-06-02T10:00:00.000Z"
+      });
+
+      const migrations = defineMigrations([
+        defineMigration({
+          id: "2026_06_02_001_profile_v2",
+          description: "Rename displayName to fullName and drop legacyCode",
+          async up(ctx) {
+            await ctx.renameField({ target: profileV1Entity, from: "displayName", to: "fullName" });
+            await ctx.dropField({ target: profileV1Entity, field: "legacyCode" });
+          },
+          async down(ctx) {
+            await ctx.renameField({ target: profileV2Entity, from: "fullName", to: "displayName" });
+            await ctx.addField({ target: profileV1Entity, field: "legacyCode" });
+          }
+        })
+      ]);
+
+      const dryRunPlan = await store.migrate({ migrations, entities: [profileV2Entity], dryRun: true });
+      assert.equal(dryRunPlan.dryRun, true);
+      assert.equal(dryRunPlan.steps.some((step) => step.status === "planned"), true);
+      assert.equal((await store.repo(profileV1Entity).findById(created.id))?.displayName, "Ada");
+
+      const upPlan = await store.migrate({ migrations, entities: [profileV2Entity] });
+      assert.equal(upPlan.steps.find((step) => step.id === migrations[0].id)?.status, "applied");
+      assert.equal((await store.repo(profileV2Entity).findById(created.id))?.fullName, "Ada");
+
+      const secondUpPlan = await store.migrate({ migrations, entities: [profileV2Entity] });
+      assert.equal(secondUpPlan.steps.find((step) => step.id === migrations[0].id)?.status, "skipped");
+
+      const downPlan = await store.migrate({ migrations, direction: "down", steps: 1 });
+      assert.equal(downPlan.steps[0].status, "rolled_back");
+      assert.equal((await store.repo(profileV1Entity).findById(created.id))?.displayName, "Ada");
+    } finally {
+      await store.close?.();
+    }
+  });
+
+  test(`${adapter.name}: explicit migrations support addField, transformRecords and dropField`, async () => {
+    const store = await adapter.createStore();
+    try {
+      await store.migrate([transformV1Entity]);
+      const repo = store.repo(transformV1Entity);
+      const created = [];
+      for (const name of ["Grace Hopper", "Ada Lovelace", "skip me", "Katherine Johnson", "Margaret Hamilton"]) {
+        created.push(
+          await repo.create({
+            name,
+            createdAt: "2026-06-02T10:00:00.000Z"
+          })
+        );
+      }
+
+      const migrations = defineMigrations([
+        defineMigration({
+          id: "2026_06_02_001_normalize_names",
+          async up(ctx) {
+            await ctx.addField({ target: transformV2Entity, field: "normalizedName" });
+            await ctx.transformRecords(
+              transformV2Entity,
+              (record) => {
+                if (record.name === "skip me") {
+                  return null;
+                }
+                return {
+                  normalizedName: record.name.toUpperCase()
+                };
+              },
+              { batchSize: 2 }
+            );
+          },
+          async down(ctx) {
+            await ctx.dropField({ target: transformV2Entity, field: "normalizedName" });
+          }
+        })
+      ]);
+
+      await store.migrate({ migrations, entities: [transformV2Entity] });
+      const record = await store.repo(transformV2Entity).findById(created[0].id);
+      assert.equal(record?.normalizedName, "GRACE HOPPER");
+      const skipped = await store.repo(transformV2Entity).findById(created[2].id);
+      assert.equal(skipped?.normalizedName, null);
+      assert.equal((await store.repo(transformV2Entity).list()).filter((item) => item.normalizedName).length, 4);
+
+      await store.migrate({ migrations, direction: "down", steps: 1 });
+      const rolledBack = await store.repo(transformV1Entity).findById(created[0].id);
+      assert.equal(rolledBack?.name, "Grace Hopper");
     } finally {
       await store.close?.();
     }

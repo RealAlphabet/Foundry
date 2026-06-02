@@ -1,4 +1,5 @@
 import type { EntityDefinition, EntityFields, EntityInput, EntityRecord } from "./entity.js";
+import type { DataMigrationInput, MigrationPlan } from "./migrations.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -24,7 +25,8 @@ export interface DataStore {
   repo<TEntity extends EntityDefinition<string, EntityFields>>(
     entity: TEntity
   ): EntityRepository<TEntity>;
-  migrate(entities: EntityDefinition<string, EntityFields>[]): Promise<void>;
+  migrate(entities: EntityDefinition<string, EntityFields>[]): Promise<MigrationPlan>;
+  migrate(input: DataMigrationInput): Promise<MigrationPlan>;
   transaction: DataTransactionManager;
   close?(): Promise<void> | void;
 }

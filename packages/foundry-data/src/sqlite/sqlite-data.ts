@@ -4,6 +4,17 @@ import Database, { type Database as SQLiteDatabase } from "better-sqlite3";
 import { decodeCursor, encodeCursor } from "../core/cursor.js";
 import { DataConstraintError, DataMigrationError, DataNotFoundError, DataValidationError } from "../core/errors.js";
 import type { EntityDefinition, EntityFields, EntityInput, EntityRecord } from "../core/entity.js";
+import type {
+  AdapterRawMigrationContext,
+  DataMigrationInput,
+  ExplicitMigration,
+  FieldMigrationInput,
+  MigrationContext,
+  MigrationPlan,
+  MigrationStepPlan,
+  MigrationTarget,
+  RenameFieldMigrationInput
+} from "../core/migrations.js";
 import { applyDefaultsAndValidate } from "../core/validation.js";
 import type {
   DataAdapterCapabilities,
@@ -19,6 +30,32 @@ import type {
 export interface SQLiteDataOptions {
   path: string;
   pragmas?: Record<string, string | number | boolean>;
+}
+
+export interface SQLiteRebuildTableColumn {
+  name: string;
+  sqlType: string;
+  nullable?: boolean;
+  primary?: boolean;
+  unique?: boolean;
+  defaultSql?: string;
+}
+
+export interface SQLiteRebuildTableInput {
+  table: string;
+  columns: SQLiteRebuildTableColumn[];
+  selectSql: string;
+  indexesSql?: string[];
+}
+
+export interface SQLiteRawMigrationAdapter extends AdapterRawMigrationContext {
+  readonly adapterName: "sqlite";
+  sql(statement: string, params?: readonly unknown[]): Promise<void>;
+  query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+    statement: string,
+    params?: readonly unknown[]
+  ): Promise<TRow[]>;
+  rebuildTable(input: SQLiteRebuildTableInput): Promise<void>;
 }
 
 interface TxContext {
@@ -66,10 +103,36 @@ export class SQLiteDataStore implements DataStore {
     return repository;
   }
 
-  async migrate(entities: EntityDefinition<string, EntityFields>[]): Promise<void> {
-    for (const entity of entities) {
-      this.applyEntitySchema(entity);
-    }
+  async migrate(entities: EntityDefinition<string, EntityFields>[]): Promise<MigrationPlan>;
+  async migrate(input: DataMigrationInput): Promise<MigrationPlan>;
+  async migrate(input: EntityDefinition<string, EntityFields>[] | DataMigrationInput): Promise<MigrationPlan> {
+    const normalized = Array.isArray(input) ? { entities: input } : input;
+    const direction = normalized.direction ?? "up";
+    const dryRun = normalized.dryRun ?? false;
+
+    return this.runInTransaction(async () => {
+      if (!dryRun) {
+        this.acquireMigrationLock();
+      }
+
+      try {
+        const steps: MigrationStepPlan[] = [];
+        if (direction === "up") {
+          steps.push(...(await this.applyExplicitMigrations(normalized.migrations ?? [], normalized, dryRun)));
+          for (const entity of normalized.entities ?? []) {
+            steps.push(this.applyEntitySchema(entity, dryRun));
+          }
+        } else {
+          steps.push(...(await this.rollbackExplicitMigrations(normalized.migrations ?? [], normalized, dryRun)));
+        }
+
+        return { dryRun, direction, steps };
+      } finally {
+        if (!dryRun) {
+          this.releaseMigrationLock();
+        }
+      }
+    });
   }
 
   close(): void {
@@ -128,18 +191,55 @@ export class SQLiteDataStore implements DataStore {
       CREATE TABLE IF NOT EXISTS foundry_data_migrations (
         id TEXT PRIMARY KEY,
         checksum TEXT NOT NULL,
-        applied_at TEXT NOT NULL
+        kind TEXT NOT NULL DEFAULT 'entity',
+        status TEXT NOT NULL DEFAULT 'applied',
+        applied_at TEXT NOT NULL,
+        rolled_back_at TEXT,
+        batch INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS foundry_data_migration_lock (
+        id TEXT PRIMARY KEY,
+        locked_at TEXT NOT NULL
       )
     `);
+
+    this.addMigrationColumnIfMissing("kind", "TEXT NOT NULL DEFAULT 'entity'");
+    this.addMigrationColumnIfMissing("status", "TEXT NOT NULL DEFAULT 'applied'");
+    this.addMigrationColumnIfMissing("rolled_back_at", "TEXT");
+    this.addMigrationColumnIfMissing("batch", "INTEGER NOT NULL DEFAULT 0");
   }
 
-  private applyEntitySchema(entity: EntityDefinition<string, EntityFields>): void {
+  private addMigrationColumnIfMissing(name: string, definition: string): void {
+    const columns = new Set(
+      (this.db.prepare("PRAGMA table_info(foundry_data_migrations)").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+    );
+    if (!columns.has(name)) {
+      this.db.exec(`ALTER TABLE foundry_data_migrations ADD COLUMN ${quoteIdentifier(name)} ${definition}`);
+    }
+  }
+
+  private applyEntitySchema(entity: EntityDefinition<string, EntityFields>, dryRun: boolean): MigrationStepPlan {
     const columns = columnsForEntity(entity);
     const checksum = schemaChecksum(entity);
     const migrationId = `entity:${entity.name}`;
     const existing = this.db
-      .prepare("SELECT checksum FROM foundry_data_migrations WHERE id = ?")
-      .get(migrationId) as { checksum: string } | undefined;
+      .prepare("SELECT checksum, status FROM foundry_data_migrations WHERE id = ?")
+      .get(migrationId) as { checksum: string; status: string } | undefined;
+
+    const step: MigrationStepPlan = {
+      id: migrationId,
+      kind: "entity",
+      direction: "up",
+      status: existing?.checksum === checksum && existing.status === "applied" ? "skipped" : dryRun ? "planned" : "applied",
+      checksum
+    };
+
+    if (dryRun) {
+      return step;
+    }
 
     if (!tableExists(this.db, entity.collection)) {
       this.db.exec(createTableSql(entity, columns));
@@ -153,16 +253,22 @@ export class SQLiteDataStore implements DataStore {
 
     if (!existing) {
       this.db
-        .prepare("INSERT INTO foundry_data_migrations (id, checksum, applied_at) VALUES (?, ?, ?)")
+        .prepare(
+          "INSERT INTO foundry_data_migrations (id, checksum, kind, status, applied_at, rolled_back_at, batch) VALUES (?, ?, 'entity', 'applied', ?, NULL, 0)"
+        )
         .run(migrationId, checksum, new Date().toISOString());
-      return;
+      return step;
     }
 
-    if (existing.checksum !== checksum) {
+    if (existing.checksum !== checksum || existing.status !== "applied") {
       this.db
-        .prepare("UPDATE foundry_data_migrations SET checksum = ?, applied_at = ? WHERE id = ?")
+        .prepare(
+          "UPDATE foundry_data_migrations SET checksum = ?, kind = 'entity', status = 'applied', applied_at = ?, rolled_back_at = NULL WHERE id = ?"
+        )
         .run(checksum, new Date().toISOString(), migrationId);
     }
+
+    return step;
   }
 
   private addMissingColumns(entity: EntityDefinition<string, EntityFields>, columns: ColumnDefinition[]): void {
@@ -187,6 +293,296 @@ export class SQLiteDataStore implements DataStore {
         });
       }
       this.db.exec(`ALTER TABLE ${quoteIdentifier(entity.collection)} ADD COLUMN ${columnSql(column, false)}`);
+    }
+  }
+
+  private async applyExplicitMigrations(
+    migrations: readonly ExplicitMigration[],
+    input: DataMigrationInput,
+    dryRun: boolean
+  ): Promise<MigrationStepPlan[]> {
+    const selected = selectUpMigrations(migrations, input);
+    const batch = this.nextMigrationBatch();
+    const context = new SQLiteMigrationContext(this);
+    const steps: MigrationStepPlan[] = [];
+
+    for (const migration of selected) {
+      const existing = this.findMigrationRecord(migration.id);
+
+      if (existing?.status === "applied") {
+        if (existing.checksum !== migration.checksum) {
+          throw new DataMigrationError("Applied migration checksum mismatch", {
+            id: migration.id,
+            storedChecksum: existing.checksum,
+            currentChecksum: migration.checksum
+          });
+        }
+        steps.push({
+          id: migration.id,
+          kind: "explicit",
+          direction: "up",
+          status: "skipped",
+          checksum: migration.checksum
+        });
+        continue;
+      }
+
+      steps.push({
+        id: migration.id,
+        kind: "explicit",
+        direction: "up",
+        status: dryRun ? "planned" : "applied",
+        checksum: migration.checksum
+      });
+
+      if (dryRun) {
+        continue;
+      }
+
+      await migration.up(context);
+      this.recordExplicitMigration(migration, batch);
+    }
+
+    return steps;
+  }
+
+  private async rollbackExplicitMigrations(
+    migrations: readonly ExplicitMigration[],
+    input: DataMigrationInput,
+    dryRun: boolean
+  ): Promise<MigrationStepPlan[]> {
+    if (input.steps === undefined && input.target === undefined) {
+      throw new DataMigrationError("Down migrations require either 'steps' or 'target'");
+    }
+
+    const selected = selectDownMigrations(migrations, this.appliedExplicitMigrationIds(), input);
+    const context = new SQLiteMigrationContext(this);
+    const steps: MigrationStepPlan[] = [];
+
+    for (const migration of selected) {
+      const existing = this.findMigrationRecord(migration.id);
+      if (!existing || existing.status !== "applied") {
+        steps.push({
+          id: migration.id,
+          kind: "explicit",
+          direction: "down",
+          status: "skipped",
+          checksum: migration.checksum
+        });
+        continue;
+      }
+      if (existing.checksum !== migration.checksum) {
+        throw new DataMigrationError("Cannot roll back a migration with a checksum mismatch", {
+          id: migration.id,
+          storedChecksum: existing.checksum,
+          currentChecksum: migration.checksum
+        });
+      }
+
+      steps.push({
+        id: migration.id,
+        kind: "explicit",
+        direction: "down",
+        status: dryRun ? "planned" : "rolled_back",
+        checksum: migration.checksum
+      });
+
+      if (dryRun) {
+        continue;
+      }
+
+      await migration.down(context);
+      this.db
+        .prepare("UPDATE foundry_data_migrations SET status = 'rolled_back', rolled_back_at = ? WHERE id = ?")
+        .run(new Date().toISOString(), migration.id);
+    }
+
+    return steps;
+  }
+
+  private findMigrationRecord(id: string): { checksum: string; status: string } | null {
+    const row = this.db
+      .prepare("SELECT checksum, status FROM foundry_data_migrations WHERE id = ?")
+      .get(id) as { checksum: string; status: string } | undefined;
+    return row ?? null;
+  }
+
+  private appliedExplicitMigrationIds(): Set<string> {
+    const rows = this.db
+      .prepare("SELECT id FROM foundry_data_migrations WHERE kind = 'explicit' AND status = 'applied'")
+      .all() as Array<{ id: string }>;
+    return new Set(rows.map((row) => row.id));
+  }
+
+  private recordExplicitMigration(migration: ExplicitMigration, batch: number): void {
+    const existing = this.findMigrationRecord(migration.id);
+    if (!existing) {
+      this.db
+        .prepare(
+          "INSERT INTO foundry_data_migrations (id, checksum, kind, status, applied_at, rolled_back_at, batch) VALUES (?, ?, 'explicit', 'applied', ?, NULL, ?)"
+        )
+        .run(migration.id, migration.checksum, new Date().toISOString(), batch);
+      return;
+    }
+
+    this.db
+      .prepare(
+        "UPDATE foundry_data_migrations SET checksum = ?, kind = 'explicit', status = 'applied', applied_at = ?, rolled_back_at = NULL, batch = ? WHERE id = ?"
+      )
+      .run(migration.checksum, new Date().toISOString(), batch, migration.id);
+  }
+
+  private nextMigrationBatch(): number {
+    const row = this.db.prepare("SELECT COALESCE(MAX(batch), 0) + 1 as batch FROM foundry_data_migrations").get() as {
+      batch: number;
+    };
+    return row.batch;
+  }
+
+  private acquireMigrationLock(): void {
+    try {
+      this.db
+        .prepare("INSERT INTO foundry_data_migration_lock (id, locked_at) VALUES ('global', ?)")
+        .run(new Date().toISOString());
+    } catch (error) {
+      throw new DataMigrationError("Migration lock is already held", {
+        cause: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  private releaseMigrationLock(): void {
+    this.db.prepare("DELETE FROM foundry_data_migration_lock WHERE id = 'global'").run();
+  }
+}
+
+class SQLiteMigrationContext implements MigrationContext {
+  constructor(private readonly store: SQLiteDataStore) {}
+
+  async renameCollection(from: string, to: string): Promise<void> {
+    this.store.db.exec(`ALTER TABLE ${quoteIdentifier(from)} RENAME TO ${quoteIdentifier(to)}`);
+  }
+
+  async addField(input: FieldMigrationInput): Promise<void> {
+    const entity = assertEntityTarget(input.target, "addField");
+    const columns = columnsForPath(columnsForEntity(entity), input.field);
+    const existingColumns = existingColumnNames(this.store.db, entity.collection);
+    const rowCount = tableRowCount(this.store.db, entity.collection);
+
+    for (const column of columns) {
+      if (existingColumns.has(column.name)) {
+        continue;
+      }
+      if (!column.nullable && column.defaultSql === undefined && rowCount > 0) {
+        throw new DataMigrationError("Cannot add a required field without a default to a non-empty collection", {
+          entity: entity.name,
+          field: input.field
+        });
+      }
+      this.store.db.exec(`ALTER TABLE ${quoteIdentifier(entity.collection)} ADD COLUMN ${columnSql(column, false)}`);
+    }
+  }
+
+  async renameField(input: RenameFieldMigrationInput): Promise<void> {
+    const table = collectionForTarget(input.target);
+    const fromColumns = fieldColumnsForTarget(input.target, input.from);
+    const toColumns = fieldColumnsForTarget(input.toTarget ?? input.target, input.to);
+
+    if (fromColumns.length !== toColumns.length) {
+      throw new DataMigrationError("Cannot rename fields with incompatible storage shapes", {
+        collection: table,
+        from: input.from,
+        to: input.to
+      });
+    }
+
+    for (let index = 0; index < fromColumns.length; index++) {
+      this.store.db.exec(
+        `ALTER TABLE ${quoteIdentifier(table)} RENAME COLUMN ${quoteIdentifier(fromColumns[index])} TO ${quoteIdentifier(
+          toColumns[index]
+        )}`
+      );
+    }
+  }
+
+  async dropField(input: FieldMigrationInput): Promise<void> {
+    const table = collectionForTarget(input.target);
+    const columns = fieldColumnsForTarget(input.target, input.field);
+    for (const column of columns) {
+      this.store.db.exec(`ALTER TABLE ${quoteIdentifier(table)} DROP COLUMN ${quoteIdentifier(column)}`);
+    }
+  }
+
+  async transformRecords<TEntity extends EntityDefinition<string, EntityFields>>(
+    entity: TEntity,
+    transform: import("../core/migrations.js").RecordTransform<TEntity>,
+    options: import("../core/migrations.js").TransformRecordsOptions = {}
+  ): Promise<void> {
+    const repository = this.store.repo(entity);
+    const batchSize = normalizeTransformBatchSize(options.batchSize);
+    let cursor: string | undefined;
+
+    do {
+      const page = await repository.paginate({
+        orderBy: [{ field: "id", direction: "asc" }],
+        limit: batchSize,
+        cursor
+      });
+
+      for (const record of page.items) {
+        const patch = await transform(record);
+        if (patch && Object.keys(patch).length > 0) {
+          await repository.update(String(record.id), patch);
+        }
+      }
+
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+  }
+
+  async raw<TAdapter extends AdapterRawMigrationContext, TResult>(
+    adapterName: string,
+    work: (adapter: TAdapter) => Promise<TResult> | TResult
+  ): Promise<TResult> {
+    if (adapterName !== "sqlite") {
+      throw new DataMigrationError("Raw migration adapter is not available", {
+        requested: adapterName,
+        available: "sqlite"
+      });
+    }
+    return work(new SQLiteRawMigrationContext(this.store.db) as unknown as TAdapter);
+  }
+}
+
+class SQLiteRawMigrationContext implements SQLiteRawMigrationAdapter {
+  readonly adapterName = "sqlite" as const;
+
+  constructor(private readonly db: SQLiteDatabase) {}
+
+  async sql(statement: string, params: readonly unknown[] = []): Promise<void> {
+    this.db.prepare(statement).run(...params);
+  }
+
+  async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+    statement: string,
+    params: readonly unknown[] = []
+  ): Promise<TRow[]> {
+    return this.db.prepare(statement).all(...params) as TRow[];
+  }
+
+  async rebuildTable(input: SQLiteRebuildTableInput): Promise<void> {
+    const temporaryTable = `${input.table}__foundry_rebuild`;
+    const columnsSql = input.columns.map((column) => rebuildColumnSql(column)).join(", ");
+    const columnNames = input.columns.map((column) => quoteIdentifier(column.name)).join(", ");
+
+    this.db.exec(`DROP TABLE IF EXISTS ${quoteIdentifier(temporaryTable)}`);
+    this.db.exec(`CREATE TABLE ${quoteIdentifier(temporaryTable)} (${columnsSql})`);
+    this.db.exec(`INSERT INTO ${quoteIdentifier(temporaryTable)} (${columnNames}) ${input.selectSql}`);
+    this.db.exec(`DROP TABLE ${quoteIdentifier(input.table)}`);
+    this.db.exec(`ALTER TABLE ${quoteIdentifier(temporaryTable)} RENAME TO ${quoteIdentifier(input.table)}`);
+
+    for (const statement of input.indexesSql ?? []) {
+      this.db.exec(statement);
     }
   }
 }
@@ -375,6 +771,44 @@ function columnsForEntity(entity: EntityDefinition<string, EntityFields>): Colum
   return columns;
 }
 
+function assertEntityTarget(target: MigrationTarget, operation: string): EntityDefinition<string, EntityFields> {
+  if (typeof target === "string") {
+    throw new DataMigrationError(`${operation} requires an entity target so the adapter can inspect field metadata`, {
+      target
+    });
+  }
+  return target;
+}
+
+function collectionForTarget(target: MigrationTarget): string {
+  return typeof target === "string" ? target : target.collection;
+}
+
+function fieldColumnsForTarget(target: MigrationTarget, fieldName: string): string[] {
+  if (typeof target === "string") {
+    return [toSnakeCase(fieldName)];
+  }
+
+  const columns = columnsForEntity(target);
+  try {
+    return columnsForPath(columns, fieldName).map((column) => column.name);
+  } catch {
+    return [toSnakeCase(fieldName)];
+  }
+}
+
+function existingColumnNames(db: SQLiteDatabase, tableName: string): Set<string> {
+  return new Set(
+    (db.prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`).all() as Array<{ name: string }>).map(
+      (column) => column.name
+    )
+  );
+}
+
+function tableRowCount(db: SQLiteDatabase, tableName: string): number {
+  return (db.prepare(`SELECT COUNT(*) as count FROM ${quoteIdentifier(tableName)}`).get() as { count: number }).count;
+}
+
 function createTableSql(entity: EntityDefinition<string, EntityFields>, columns: ColumnDefinition[]): string {
   return `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(entity.collection)} (${columns
     .map((column) => columnSql(column, true))
@@ -384,6 +818,30 @@ function createTableSql(entity: EntityDefinition<string, EntityFields>, columns:
 function columnSql(column: ColumnDefinition, includePrimary: boolean): string {
   const parts = [quoteIdentifier(column.name), column.sqlType];
   if (includePrimary && column.primary) {
+    parts.push("PRIMARY KEY");
+  }
+  if (!column.nullable && !column.primary) {
+    parts.push("NOT NULL");
+  }
+  if (column.unique && !column.primary) {
+    parts.push("UNIQUE");
+  }
+  if (column.defaultSql !== undefined && !column.primary) {
+    parts.push(`DEFAULT ${column.defaultSql}`);
+  }
+  return parts.join(" ");
+}
+
+function rebuildColumnSql(column: {
+  name: string;
+  sqlType: string;
+  nullable?: boolean;
+  primary?: boolean;
+  unique?: boolean;
+  defaultSql?: string;
+}): string {
+  const parts = [quoteIdentifier(column.name), column.sqlType];
+  if (column.primary) {
     parts.push("PRIMARY KEY");
   }
   if (!column.nullable && !column.primary) {
@@ -421,6 +879,46 @@ function createIndexSql(entity: EntityDefinition<string, EntityFields>, columns:
   }
 
   return statements;
+}
+
+function selectUpMigrations(migrations: readonly ExplicitMigration[], input: DataMigrationInput): readonly ExplicitMigration[] {
+  let selected = migrations;
+
+  if (input.target) {
+    const targetIndex = migrations.findIndex((migration) => migration.id === input.target);
+    if (targetIndex === -1) {
+      throw new DataMigrationError("Migration target not found", { target: input.target });
+    }
+    selected = migrations.slice(0, targetIndex + 1);
+  }
+
+  if (input.steps !== undefined) {
+    selected = selected.slice(0, input.steps);
+  }
+
+  return selected;
+}
+
+function selectDownMigrations(
+  migrations: readonly ExplicitMigration[],
+  appliedIds: Set<string>,
+  input: DataMigrationInput
+): readonly ExplicitMigration[] {
+  let selected = migrations.filter((migration) => appliedIds.has(migration.id)).reverse();
+
+  if (input.target) {
+    const targetIndex = selected.findIndex((migration) => migration.id === input.target);
+    if (targetIndex === -1) {
+      throw new DataMigrationError("Rollback target not found or not applied", { target: input.target });
+    }
+    selected = selected.slice(0, targetIndex + 1);
+  }
+
+  if (input.steps !== undefined) {
+    selected = selected.slice(0, input.steps);
+  }
+
+  return selected;
 }
 
 function flattenRecord(entity: EntityDefinition<string, EntityFields>, record: Record<string, unknown>): Record<string, unknown> {
@@ -641,6 +1139,13 @@ function normalizeLimit(limit = 50): number {
     throw new DataValidationError("Query limit must be an integer between 1 and 500");
   }
   return limit;
+}
+
+function normalizeTransformBatchSize(batchSize = 500): number {
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 5000) {
+    throw new DataValidationError("Transform batchSize must be an integer between 1 and 5000");
+  }
+  return batchSize;
 }
 
 function primaryFieldName(entity: EntityDefinition<string, EntityFields>): string {

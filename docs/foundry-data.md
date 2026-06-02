@@ -141,6 +141,234 @@ Si le champ `id` n'est pas dans le tri, il est ajoute automatiquement comme tie-
 
 Les migrations destructives restent explicites. Le package ne supprime pas automatiquement une colonne ou une table.
 
+## Migrations explicites up/down
+
+Les auto-migrations declaratives couvrent uniquement les changements sans ambiguite.
+
+Pour les changements destructifs ou ambigus, il faut ecrire une migration versionnee :
+
+- rename field ;
+- rename collection ;
+- drop field ;
+- add field ;
+- transform records ;
+- backfill ;
+- split/merge de champs ;
+- migration de donnees metier.
+
+Exemple :
+
+```ts
+import { defineMigration, defineMigrations, irreversibleMigration } from "foundry-data";
+
+export const migrations = defineMigrations([
+  defineMigration({
+    id: "2026_06_02_001_profile_v2",
+    description: "Rename displayName to fullName and remove legacyCode",
+
+    async up(ctx) {
+      await ctx.renameField({ target: profileV1Entity, from: "displayName", to: "fullName" });
+      await ctx.dropField({ target: profileV1Entity, field: "legacyCode" });
+    },
+
+    async down(ctx) {
+      await ctx.renameField({ target: profileV2Entity, from: "fullName", to: "displayName" });
+      await ctx.addField({ target: profileV1Entity, field: "legacyCode" });
+    }
+  }),
+
+  defineMigration({
+    id: "2026_06_02_002_remove_deleted_payload",
+
+    async up(ctx) {
+      await ctx.dropField({ target: profileEntity, field: "deletedPayload" });
+    },
+
+    async down() {
+      irreversibleMigration("deleted_payload data was deleted");
+    }
+  })
+]);
+```
+
+Execution :
+
+```ts
+await data.migrate({
+  migrations,
+  entities: [profileEntity]
+});
+```
+
+Rollback explicite :
+
+```ts
+await data.migrate({
+  migrations,
+  direction: "down",
+  steps: 1
+});
+```
+
+Un `down` exige volontairement `steps` ou `target`. Cela evite de rollback toute une base par accident.
+
+Dry-run :
+
+```ts
+const plan = await data.migrate({
+  migrations,
+  entities: [profileEntity],
+  dryRun: true
+});
+```
+
+Le dry-run retourne un plan mais n'execute aucune operation de persistence.
+
+## Primitives portables
+
+Le contexte de migration expose des primitives logiques, pas des primitives SQL :
+
+```ts
+await ctx.renameCollection("old_profiles", "profiles");
+
+await ctx.renameField({
+  target: profileV1Entity,
+  from: "displayName",
+  to: "fullName",
+  toTarget: profileV2Entity
+});
+
+await ctx.addField({
+  target: profileV2Entity,
+  field: "normalizedName"
+});
+
+await ctx.transformRecords(profileV2Entity, (profile) => {
+  return {
+    normalizedName: profile.fullName.toLowerCase()
+  };
+});
+
+await ctx.dropField({
+  target: profileV2Entity,
+  field: "legacyCode"
+});
+```
+
+Si SQLite peut faire un `ALTER TABLE`, l'adapter l'utilise.
+
+Si MongoDB doit faire un update document par document, l'adapter le fait.
+
+Si un moteur ne supporte pas nativement un rename/drop, c'est a l'adapter de l'emuler avec sa meilleure strategie : rebuild, copy-on-write, batch update, ou refus explicite si la garantie n'est pas disponible.
+
+## transformRecords
+
+`transformRecords` sert aux migrations de donnees.
+
+Ce n'est pas une migration de schema. C'est l'outil a utiliser quand les records existants doivent etre recalcules ou backfilles.
+
+Cas typiques :
+
+- remplir un nouveau champ ;
+- normaliser une valeur ;
+- split un champ en plusieurs champs ;
+- merger plusieurs champs ;
+- migrer un format JSON ;
+- nettoyer une ancienne representation avant suppression.
+
+Exemple `addField + transformRecords` :
+
+```ts
+await ctx.addField({
+  target: profileV2Entity,
+  field: "normalizedName"
+});
+
+await ctx.transformRecords(
+  profileV2Entity,
+  (profile) => {
+    if (!profile.fullName) {
+      return null;
+    }
+
+    return {
+      normalizedName: profile.fullName.toLowerCase()
+    };
+  },
+  { batchSize: 500 }
+);
+```
+
+Fonctionnement :
+
+1. l'adapter lit les records de l'entite ;
+2. il appelle le mapper pour chaque record ;
+3. si le mapper retourne un patch, le record est mis a jour ;
+4. si le mapper retourne `null`, `undefined` ou un objet vide, le record est ignore.
+
+L'implementation SQLite traite les records par pages stables ordonnees par `id`.
+
+`batchSize` controle le nombre de records lus par page :
+
+```ts
+await ctx.transformRecords(entity, mapper, {
+  batchSize: 1000
+});
+```
+
+Regles recommandees :
+
+- garder le mapper deterministe ;
+- eviter les appels reseau dans le mapper ;
+- ne pas modifier le champ utilise comme identifiant ;
+- preferer plusieurs petites migrations a une migration enorme ;
+- tester la migration sur un snapshot realiste avant production.
+
+Pour les tres gros volumes, un adapter pourra fournir une strategie plus efficace : cursor natif, streaming, job progressif, ou refus si l'operation ne peut pas etre garantie dans une migration transactionnelle.
+
+## Raw adapter
+
+Les operations specifiques a un moteur restent possibles, mais elles doivent etre explicites :
+
+```ts
+import type { SQLiteRawMigrationAdapter } from "foundry-data";
+
+await ctx.raw<SQLiteRawMigrationAdapter, void>("sqlite", async (sqlite) => {
+  await sqlite.sql("CREATE INDEX profiles_full_name_idx ON profiles (full_name)");
+});
+```
+
+Une migration qui utilise `raw("sqlite", ...)` n'est plus portable. C'est acceptable pour un cas bas niveau, mais ce n'est pas le chemin par defaut.
+
+## Registre et lock
+
+Les migrations sont stockees dans :
+
+```txt
+foundry_data_migrations
+- id
+- checksum
+- kind
+- status
+- applied_at
+- rolled_back_at
+- batch
+```
+
+Les auto-migrations d'entites ont `kind = "entity"`.
+
+Les migrations explicites ont `kind = "explicit"`.
+
+Pendant une migration reelle, SQLite prend un lock applicatif dans :
+
+```txt
+foundry_data_migration_lock
+```
+
+La migration est executee dans une transaction quand l'adapter le supporte. En cas d'erreur, les changements de persistence et l'enregistrement de migration sont rollback.
+
+Si le code d'une migration deja appliquee change, son checksum ne correspond plus et `foundry-data` bloque. Il faut creer une nouvelle migration au lieu de modifier une migration historique.
+
 ## Contract tests
 
 Chaque adapter doit passer la meme suite :
@@ -166,6 +394,11 @@ La suite couvre :
 - rollback transactionnel ;
 - savepoints imbriques ;
 - pagination cursor stable.
+- migrations explicites up/down ;
+- dry-run ;
+- rename/drop ;
+- add field ;
+- transform records.
 
 ## Statut
 
