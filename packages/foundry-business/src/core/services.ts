@@ -11,10 +11,18 @@ import {
   UnsupportedCouponEffectError
 } from "./effects.js";
 import { BusinessPolicyRegistry, type BusinessPolicyAction, type BusinessPolicyTarget } from "./policies.js";
+import {
+  PriceResolutionError,
+  RepositoryPriceResolver,
+  type PriceResolver,
+  type ResolvedPrice
+} from "./price-resolution.js";
 import type { BusinessRepositories } from "./repositories.js";
 import { createStandardBusinessPolicies } from "./standard-policies.js";
 import type {
   AmountPolicy,
+  AcquisitionOption,
+  AcquisitionRequirement,
   BusinessId,
   BusinessOutboxEvent,
   Coupon,
@@ -25,7 +33,10 @@ import type {
   InventoryItemDefinition,
   InventoryItemInstance,
   Plan,
+  Price,
   Product,
+  ProductPurchaseResult,
+  Purchase,
   SubjectReference,
   Subscription,
   Wallet
@@ -250,18 +261,50 @@ export class GrantService {
   }
 }
 
+export class PriceService {
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly events: BusinessEventPublisher,
+    private readonly amountPolicy: AmountPolicy
+  ) {}
+
+  async create(input: Omit<Price, "id" | "createdAt">): Promise<Price> {
+    assertCurrencyDecimals(input.decimals);
+    assertMinorUnitAmount(input.amount, this.amountPolicy);
+    const price = await this.repos.prices.create(input);
+    await this.events.emit("price.created", { priceId: price.id, key: price.key });
+    return price;
+  }
+
+  list(): Promise<Price[]> {
+    return this.repos.prices.list();
+  }
+}
+
+export interface ProductPurchaseOptions extends WalletResolutionContext {
+  optionKey: string;
+  idempotencyKey?: string;
+  spendWalletsByCurrencyId?: Record<BusinessId, BusinessId>;
+  grantWalletsByCurrencyId?: Record<BusinessId, BusinessId>;
+  quoteTtlMs?: number;
+}
+
 export class ProductService {
   constructor(
     private readonly repos: BusinessRepositories,
+    private readonly ledger: LedgerService,
     private readonly grants: GrantService,
     private readonly events: BusinessEventPublisher,
     private readonly policies: BusinessPolicyRegistry,
     private readonly amountPolicy: AmountPolicy,
-    private readonly observability: FoundryObservability
+    private readonly observability: FoundryObservability,
+    private readonly walletResolver: WalletResolver,
+    private readonly priceResolver: PriceResolver
   ) {}
 
   async create(input: Omit<Product, "id" | "createdAt">): Promise<Product> {
     validateGrants(input.grants, this.amountPolicy);
+    validateAcquisitionOptions(input.acquisitionOptions, this.amountPolicy);
     return this.repos.products.create(input);
   }
 
@@ -286,6 +329,172 @@ export class ProductService {
       await this.events.emit("product.granted", { productId }, subject);
       return product;
     });
+  }
+
+  async purchase(subject: SubjectReference, productId: BusinessId, options: ProductPurchaseOptions): Promise<ProductPurchaseResult> {
+    if (!options.optionKey) {
+      throw new BusinessError("Acquisition option key is required", "acquisition_option_required");
+    }
+
+    return this.repos.transactions.run(async () => {
+      const operation = async (): Promise<ProductPurchaseResult> => {
+        const product = await this.repos.products.findById(productId);
+        if (!product) throw new BusinessError("Product not found", "product_not_found");
+
+        const option = product.acquisitionOptions?.find((candidate) => candidate.key === options.optionKey);
+        if (!option) {
+          throw new BusinessError("Acquisition option not found", "acquisition_option_not_found");
+        }
+
+        validateAcquisitionOption(option, this.amountPolicy);
+
+        await assertBusinessPolicies({
+          action: "product.purchase",
+          subject,
+          target: { type: "product", value: product },
+          repos: this.repos,
+          policies: this.policies,
+          events: this.events,
+          observability: this.observability
+        });
+
+        if (option.policies) {
+          await assertBusinessPolicies({
+            action: "product.purchase",
+            subject,
+            target: { type: "product", value: { ...product, policies: option.policies } },
+            repos: this.repos,
+            policies: this.policies,
+            events: this.events,
+            observability: this.observability
+          });
+        }
+
+        const paymentRequirements = option.requirements.filter(
+          (requirement): requirement is Extract<AcquisitionRequirement, { type: "payment.price" }> => requirement.type === "payment.price"
+        );
+
+        if (paymentRequirements.length > 0) {
+          const amounts: ResolvedPrice[] = [];
+          for (const requirement of paymentRequirements) {
+            try {
+              amounts.push(await this.priceResolver.resolve({
+                subject,
+                product,
+                option,
+                priceRef: requirement.priceRef,
+                repositories: this.repos,
+                amountPolicy: this.amountPolicy
+              }));
+            } catch (error) {
+              if (error instanceof PriceResolutionError) {
+                throw new BusinessError(error.message, error.code);
+              }
+              throw error;
+            }
+          }
+
+          const quote = await this.repos.quotes.create({
+            subject,
+            productId: product.id,
+            optionKey: option.key,
+            requirements: option.requirements,
+            amounts,
+            status: "open",
+            expiresAt: new Date(Date.now() + (options.quoteTtlMs ?? 15 * 60 * 1000)).toISOString()
+          });
+          const purchase = await this.repos.purchases.create({
+            subject,
+            productId: product.id,
+            optionKey: option.key,
+            quoteId: quote.id,
+            status: "payment_required",
+            completedAt: undefined
+          });
+          await this.events.emit("product.purchase.payment_required", { productId: product.id, purchaseId: purchase.id, quoteId: quote.id }, subject);
+          this.observability.metrics.increment("foundry.business.product.purchase.payment_required", 1, { productId: product.id });
+          return { status: "payment_required", product, purchase, quote };
+        }
+
+        const purchase = await this.repos.purchases.create({
+          subject,
+          productId: product.id,
+          optionKey: option.key,
+          quoteId: undefined,
+          status: "completed",
+          completedAt: new Date().toISOString()
+        });
+
+        const spendWalletsByCurrencyId = options.spendWalletsByCurrencyId ?? options.walletsByCurrencyId;
+        const costEntries = [];
+        for (const requirement of option.requirements.filter(
+          (candidate): candidate is Extract<AcquisitionRequirement, { type: "wallet.currency" }> => candidate.type === "wallet.currency"
+        )) {
+          const resolved = await this.resolveWalletCost(subject, requirement, spendWalletsByCurrencyId);
+          costEntries.push({
+            walletId: resolved.walletId,
+            currencyId: requirement.currencyId,
+            amount: `-${requirement.amount}`
+          });
+        }
+
+        if (costEntries.length > 0) {
+          await this.ledger.transact({
+            reason: "product.purchase",
+            idempotencyKey: options.idempotencyKey ? `product.purchase:${options.idempotencyKey}:cost` : undefined,
+            referenceType: "purchase",
+            referenceId: purchase.id,
+            entries: costEntries,
+            actor: subject,
+            allowNegativeBalances: false
+          });
+        }
+
+        await this.grants.apply(subject, product.grants, {
+          referenceType: "purchase",
+          referenceId: purchase.id,
+          walletsByCurrencyId: options.grantWalletsByCurrencyId ?? options.walletsByCurrencyId
+        });
+        await this.events.emit("product.purchased", { productId: product.id, purchaseId: purchase.id, optionKey: option.key }, subject);
+        this.observability.metrics.increment("foundry.business.product.purchased", 1, { productId: product.id });
+        return { status: "completed", product, purchase };
+      };
+
+      if (options.idempotencyKey) {
+        return this.runIdempotent(`product.purchase:${productId}:${options.optionKey}`, options.idempotencyKey, operation);
+      }
+      return operation();
+    });
+  }
+
+  private async resolveWalletCost(
+    subject: SubjectReference,
+    requirement: Extract<AcquisitionRequirement, { type: "wallet.currency" }>,
+    walletsByCurrencyId: Record<BusinessId, BusinessId> | undefined
+  ): Promise<{ walletId: BusinessId }> {
+    try {
+      return await this.walletResolver.resolve({
+        subject,
+        grant: { type: "currency", currencyId: requirement.currencyId, amount: requirement.amount },
+        context: { walletsByCurrencyId },
+        repositories: this.repos
+      });
+    } catch (error) {
+      if (error instanceof WalletResolutionError) {
+        throw new BusinessError(error.message, error.code);
+      }
+      throw error;
+    }
+  }
+
+  private async runIdempotent<T>(scope: string, key: string, work: () => Promise<T>): Promise<T> {
+    const existing = await this.repos.idempotency.find(scope, key);
+    if (existing?.status === "completed" && existing.responseJson) return JSON.parse(existing.responseJson) as T;
+    if (existing) throw new BusinessError("Idempotency key is already in progress", "idempotency_in_progress");
+    await this.repos.idempotency.create({ scope, key, status: "started" });
+    const result = await work();
+    await this.repos.idempotency.complete(scope, key, JSON.stringify(result));
+    return result;
   }
 }
 
@@ -545,6 +754,7 @@ export interface BusinessServices {
   inventory: InventoryService;
   entitlements: EntitlementService;
   grants: GrantService;
+  prices: PriceService;
   products: ProductService;
   subscriptions: SubscriptionService;
   coupons: CouponService;
@@ -559,6 +769,7 @@ export interface CreateBusinessServicesOptions {
   effects?: CouponEffectProcessorRegistry;
   amountPolicy?: AmountPolicy;
   walletResolver?: WalletResolver;
+  priceResolver?: PriceResolver;
   registerStandardPolicies?: boolean;
   observability?: FoundryObservability;
 }
@@ -568,6 +779,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
   const observability = options.observability ?? createLocalNoopObservability();
   const policies = options.policies ?? new BusinessPolicyRegistry();
   const walletResolver = options.walletResolver ?? new StrictWalletResolver();
+  const priceResolver = options.priceResolver ?? new RepositoryPriceResolver();
   if (options.registerStandardPolicies ?? true) {
     for (const policy of createStandardBusinessPolicies()) {
       if (!policies.has(policy.name)) policies.register(policy);
@@ -578,6 +790,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
   const inventory = new InventoryService(repos, eventPublisher);
   const entitlements = new EntitlementService(repos, eventPublisher);
   const grants = new GrantService(repos, ledger, inventory, entitlements, amountPolicy, walletResolver);
+  const prices = new PriceService(repos, eventPublisher, amountPolicy);
   const effects = options.effects ?? createDefaultCouponEffectProcessors({
     applyGrants: (subject, grantsToApply, context) => grants.apply(subject, grantsToApply, context)
   });
@@ -591,7 +804,8 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
     inventory,
     entitlements,
     grants,
-    products: new ProductService(repos, grants, eventPublisher, policies, amountPolicy, observability),
+    prices,
+    products: new ProductService(repos, ledger, grants, eventPublisher, policies, amountPolicy, observability, walletResolver, priceResolver),
     subscriptions: new SubscriptionService(repos, grants, eventPublisher, policies, amountPolicy, observability),
     coupons,
     giftCards: new GiftCardService(repos, coupons, eventPublisher, policies, amountPolicy, observability),
@@ -661,6 +875,45 @@ function validateGrants(grants: Grant[], amountPolicy: AmountPolicy): void {
     if (grant.type === "duration" && (!Number.isInteger(grant.durationDays) || grant.durationDays < 1)) {
       throw new BusinessError("Duration grant must be a positive integer number of days", "invalid_duration_grant");
     }
+  }
+}
+
+function validateAcquisitionOptions(options: AcquisitionOption[] | undefined, amountPolicy: AmountPolicy): void {
+  if (!options) return;
+  const keys = new Set<string>();
+  for (const option of options) {
+    if (!option.key) {
+      throw new BusinessError("Acquisition option key is required", "invalid_acquisition_option");
+    }
+    if (keys.has(option.key)) {
+      throw new BusinessError("Acquisition option keys must be unique", "duplicate_acquisition_option");
+    }
+    keys.add(option.key);
+    validateAcquisitionOption(option, amountPolicy);
+  }
+}
+
+function validateAcquisitionOption(option: AcquisitionOption, amountPolicy: AmountPolicy): void {
+  if (!Array.isArray(option.requirements) || option.requirements.length === 0) {
+    throw new BusinessError("Acquisition option requires at least one requirement", "invalid_acquisition_option");
+  }
+  for (const requirement of option.requirements) {
+    if (requirement.type === "wallet.currency") {
+      assertPositiveMinorUnitAmount(requirement.amount, amountPolicy);
+    } else if (requirement.type === "payment.price") {
+      if (!requirement.priceRef) {
+        throw new BusinessError("Payment price requirement requires a priceRef", "invalid_acquisition_requirement");
+      }
+    } else {
+      throw new BusinessError("Unsupported acquisition requirement", "unsupported_acquisition_requirement");
+    }
+  }
+}
+
+function assertPositiveMinorUnitAmount(amount: string, amountPolicy: AmountPolicy): void {
+  assertMinorUnitAmount(amount, amountPolicy);
+  if (BigInt(amount) <= 0n) {
+    throw new BusinessError("Acquisition amount must be positive", "invalid_acquisition_amount");
   }
 }
 

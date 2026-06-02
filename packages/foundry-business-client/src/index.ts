@@ -6,7 +6,10 @@ import type {
   BusinessEntitlement,
   BusinessInventoryItem,
   BusinessPlan,
+  BusinessPrice,
   BusinessProduct,
+  BusinessProductPurchaseRequest,
+  BusinessProductPurchaseResult,
   BusinessSubscription,
   BusinessWallet
 } from "./types.js";
@@ -26,6 +29,13 @@ export class FoundryBusinessClient {
     list: async (): Promise<BusinessCurrency[]> => {
       const response = await this.http.request<{ currencies: BusinessCurrency[] }>("/business/currencies");
       return response.currencies;
+    }
+  };
+
+  prices = {
+    list: async (): Promise<BusinessPrice[]> => {
+      const response = await this.http.request<{ prices: BusinessPrice[] }>("/business/prices");
+      return response.prices;
     }
   };
 
@@ -66,6 +76,13 @@ export class FoundryBusinessClient {
     list: async (): Promise<BusinessProduct[]> => {
       const response = await this.http.request<{ products: BusinessProduct[] }>("/business/products");
       return response.products;
+    },
+    purchase: async (productId: string, options: BusinessProductPurchaseRequest): Promise<BusinessProductPurchaseResult> => {
+      const response = await this.http.request<{ result: BusinessProductPurchaseResult }>(`/business/products/${productId}/purchase`, {
+        method: "POST",
+        body: JSON.stringify(options)
+      });
+      return response.result;
     }
   };
 

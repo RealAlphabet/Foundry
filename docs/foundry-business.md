@@ -140,6 +140,156 @@ Elles decident seulement si l'action est autorisee.
 
 Un projet peut injecter son propre `WalletResolver` dans `createBusinessModule(...)`, mais le comportement recommande reste : pas de wallet par defaut cache.
 
+## Product acquisition
+
+Un `Product` represente ce que l'utilisateur obtient.
+
+Une `AcquisitionOption` represente une maniere de l'obtenir.
+
+Cela permet de modeliser :
+
+- `500 credits` et `2 tickets` ;
+- ou `100 gems` ;
+- ou un paiement externe via une reference de prix.
+
+Exemple avec deux options internes :
+
+```ts
+const product = await business.services.products.create({
+  key: "premium-pack",
+  displayName: "Premium Pack",
+  grants: [{ type: "entitlement", key: "Premium", durationDays: 30 }],
+  acquisitionOptions: [
+    {
+      key: "credits-and-tickets",
+      requirements: [
+        { type: "wallet.currency", currencyId: creditsId, amount: "500" },
+        { type: "wallet.currency", currencyId: ticketsId, amount: "2" }
+      ]
+    },
+    {
+      key: "gems",
+      requirements: [{ type: "wallet.currency", currencyId: gemsId, amount: "100" }]
+    }
+  ]
+});
+```
+
+L'utilisateur choisit l'option au moment de l'achat :
+
+```ts
+await business.services.products.purchase(subject, product.id, {
+  optionKey: "credits-and-tickets",
+  spendWalletsByCurrencyId: {
+    [creditsId]: creditsWalletId,
+    [ticketsId]: ticketsWalletId
+  }
+});
+```
+
+Pour une option interne, Foundry Business :
+
+- verifie les policies du produit et de l'option ;
+- debite les wallets explicitement fournis ;
+- applique les grants du produit ;
+- ecrit les events outbox ;
+- fait tout cela dans une seule transaction Business.
+
+Si le produit accorde aussi une currency, utilisez `grantWalletsByCurrencyId` :
+
+```ts
+await business.services.products.purchase(subject, product.id, {
+  optionKey: "credits",
+  spendWalletsByCurrencyId: {
+    [creditsId]: spendingWalletId
+  },
+  grantWalletsByCurrencyId: {
+    [bonusCurrencyId]: bonusWalletId
+  }
+});
+```
+
+L'alias `walletsByCurrencyId` existe pour les cas simples ou le projet veut utiliser la meme table de resolution pour les depenses et les grants.
+
+Il reste explicite : Foundry Business ne choisit toujours pas de wallet cache.
+
+## Prix externes et quotes
+
+Foundry Business ne connait pas Stripe, PayPal ou un autre provider.
+
+Pour preparer ces integrations, une option peut pointer vers une reference de prix :
+
+```ts
+await business.services.prices.create({
+  key: "premium.monthly.usd",
+  currencyCode: "USD",
+  amount: "999",
+  decimals: 2,
+  active: true
+});
+
+const product = await business.services.products.create({
+  key: "premium-monthly",
+  displayName: "Premium Monthly",
+  grants: [{ type: "entitlement", key: "Premium", durationDays: 30 }],
+  acquisitionOptions: [
+    {
+      key: "card-usd",
+      requirements: [{ type: "payment.price", priceRef: "premium.monthly.usd" }]
+    }
+  ]
+});
+```
+
+Puis :
+
+```ts
+const result = await business.services.products.purchase(subject, product.id, {
+  optionKey: "card-usd"
+});
+
+if (result.status === "payment_required") {
+  // result.quote contient un snapshot fige : amount, currencyCode, decimals.
+}
+```
+
+Quand une option contient `payment.price`, Foundry Business ne debite pas les wallets et n'applique pas encore les grants.
+
+Il cree :
+
+- une `Quote` avec un snapshot des montants ;
+- un `Purchase` en statut `payment_required`.
+
+Un adapter de paiement futur utilisera cette quote pour creer le checkout provider.
+
+Quand le paiement sera confirme par webhook, l'adapter devra appeler un service Business de settlement dedie. Ce service n'est pas encore implemente, afin de ne pas melanger la primitive Business avec un provider de paiement.
+
+Un projet peut injecter son propre `PriceResolver` dans `createBusinessModule(...)` :
+
+```ts
+createBusinessModule({
+  priceResolver: {
+    async resolve(input) {
+      const price = await myPriceBook.resolve(input.priceRef, {
+        subject: input.subject,
+        product: input.product
+      });
+
+      return {
+        priceRef: input.priceRef,
+        currencyCode: price.currencyCode,
+        amount: price.amount,
+        decimals: price.decimals
+      };
+    }
+  }
+});
+```
+
+Cela permet de garder les produits stables.
+
+Si le prix `premium.monthly.usd` change demain, les produits n'ont pas besoin d'etre reecrits. Les nouvelles quotes utiliseront la nouvelle valeur resolue, les anciennes gardent leur snapshot.
+
 ## Transactions et idempotence
 
 Les operations multi-repositories passent par le transaction manager Business.
@@ -357,6 +507,7 @@ Il montre :
 
 ```txt
 GET  /business/currencies
+GET  /business/prices
 GET  /business/wallets
 POST /business/wallets
 GET  /business/wallets/:id/balances
@@ -364,6 +515,7 @@ GET  /business/balances
 GET  /business/inventory
 GET  /business/entitlements
 GET  /business/products
+POST /business/products/:id/purchase
 GET  /business/plans
 GET  /business/subscriptions
 POST /business/subscriptions
@@ -387,6 +539,13 @@ await business.wallets.list();
 await business.balances.list();
 await business.inventory.list();
 await business.entitlements.list();
+await business.products.purchase("product-id", {
+  optionKey: "credits-and-tickets",
+  spendWalletsByCurrencyId: {
+    [creditsCurrencyId]: creditsWalletId,
+    [ticketsCurrencyId]: ticketsWalletId
+  }
+});
 await business.subscriptions.create("plan-id", {
   idempotencyKey: "subscribe:user:plan",
   walletsByCurrencyId: {

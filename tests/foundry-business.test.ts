@@ -27,6 +27,11 @@ async function walletFor(services: ReturnType<typeof setup>["services"], currenc
   return { wallet, walletsByCurrencyId: { [currencyId]: wallet.id } };
 }
 
+async function balanceAmount(services: ReturnType<typeof setup>["services"], walletId: string, currencyId: string): Promise<string> {
+  const balance = (await services.wallets.balances(walletId)).find((candidate) => candidate.currencyId === currencyId);
+  return balance?.amount ?? "0";
+}
+
 test("amount helpers parse and format minor units", () => {
   assert.equal(parseAmount("10.50", { decimals: 2 }), "1050");
   assert.equal(formatAmount("1050", { decimals: 2 }), "10.50");
@@ -139,6 +144,126 @@ test("currency grants require an explicit wallet destination", async () => {
 
   await assert.rejects(() => services.products.grantProduct(user(), product.id), { code: "wallet_resolution_required" });
   assert.equal((await services.wallets.list(user())).length, 0);
+  core.close();
+});
+
+test("product purchase can spend multiple wallet currencies in one acquisition option", async () => {
+  const { core, services } = setup();
+  const credits = await services.currencies.create({ code: "credits", displayName: "Credits", decimals: 0 });
+  const tickets = await services.currencies.create({ code: "tickets", displayName: "Tickets", decimals: 0 });
+  const creditsWallet = await services.wallets.create(user());
+  const ticketsWallet = await services.wallets.create(user());
+  await services.ledger.transact({
+    reason: "seed",
+    entries: [
+      { walletId: creditsWallet.id, currencyId: credits.id, amount: "1000" },
+      { walletId: ticketsWallet.id, currencyId: tickets.id, amount: "5" }
+    ]
+  });
+  const product = await services.products.create({
+    key: "premium-combo",
+    displayName: "Premium Combo",
+    grants: [{ type: "entitlement", key: "Premium", durationDays: 30 }],
+    acquisitionOptions: [
+      {
+        key: "credits-and-tickets",
+        requirements: [
+          { type: "wallet.currency", currencyId: credits.id, amount: "500" },
+          { type: "wallet.currency", currencyId: tickets.id, amount: "2" }
+        ]
+      }
+    ]
+  });
+
+  const result = await services.products.purchase(user(), product.id, {
+    optionKey: "credits-and-tickets",
+    spendWalletsByCurrencyId: {
+      [credits.id]: creditsWallet.id,
+      [tickets.id]: ticketsWallet.id
+    }
+  });
+
+  assert.equal(result.status, "completed");
+  assert.equal(await balanceAmount(services, creditsWallet.id, credits.id), "500");
+  assert.equal(await balanceAmount(services, ticketsWallet.id, tickets.id), "3");
+  assert.equal((await services.entitlements.list(user()))[0]?.key, "Premium");
+  core.close();
+});
+
+test("product purchase can choose between composite wallet cost or another currency", async () => {
+  const { core, services } = setup();
+  const credits = await services.currencies.create({ code: "credits", displayName: "Credits", decimals: 0 });
+  const tickets = await services.currencies.create({ code: "tickets", displayName: "Tickets", decimals: 0 });
+  const gems = await services.currencies.create({ code: "gems", displayName: "Gems", decimals: 0 });
+  const creditsWallet = await services.wallets.create(user());
+  const ticketsWallet = await services.wallets.create(user());
+  const gemsWallet = await services.wallets.create(user());
+  await services.ledger.transact({
+    reason: "seed",
+    entries: [
+      { walletId: creditsWallet.id, currencyId: credits.id, amount: "500" },
+      { walletId: ticketsWallet.id, currencyId: tickets.id, amount: "2" },
+      { walletId: gemsWallet.id, currencyId: gems.id, amount: "100" }
+    ]
+  });
+  const product = await services.products.create({
+    key: "badge-choice",
+    displayName: "Badge Choice",
+    grants: [{ type: "entitlement", key: "BadgeOwner" }],
+    acquisitionOptions: [
+      {
+        key: "credits-and-tickets",
+        requirements: [
+          { type: "wallet.currency", currencyId: credits.id, amount: "500" },
+          { type: "wallet.currency", currencyId: tickets.id, amount: "2" }
+        ]
+      },
+      {
+        key: "gems",
+        requirements: [{ type: "wallet.currency", currencyId: gems.id, amount: "100" }]
+      }
+    ]
+  });
+
+  await services.products.purchase(user(), product.id, {
+    optionKey: "gems",
+    spendWalletsByCurrencyId: { [gems.id]: gemsWallet.id }
+  });
+
+  assert.equal(await balanceAmount(services, creditsWallet.id, credits.id), "500");
+  assert.equal(await balanceAmount(services, ticketsWallet.id, tickets.id), "2");
+  assert.equal(await balanceAmount(services, gemsWallet.id, gems.id), "0");
+  assert.equal((await services.entitlements.list(user()))[0]?.key, "BadgeOwner");
+  core.close();
+});
+
+test("product purchase with payment price creates a quote and does not grant before settlement", async () => {
+  const { core, services } = setup();
+  await services.prices.create({
+    key: "premium.monthly.usd",
+    currencyCode: "USD",
+    amount: "999",
+    decimals: 2,
+    active: true
+  });
+  const product = await services.products.create({
+    key: "premium-monthly",
+    displayName: "Premium Monthly",
+    grants: [{ type: "entitlement", key: "Premium", durationDays: 30 }],
+    acquisitionOptions: [
+      {
+        key: "card-usd",
+        requirements: [{ type: "payment.price", priceRef: "premium.monthly.usd" }]
+      }
+    ]
+  });
+
+  const result = await services.products.purchase(user(), product.id, { optionKey: "card-usd" });
+
+  assert.equal(result.status, "payment_required");
+  assert.equal(result.quote.amounts[0]?.currencyCode, "USD");
+  assert.equal(result.quote.amounts[0]?.amount, "999");
+  assert.equal((await services.entitlements.list(user())).length, 0);
   core.close();
 });
 

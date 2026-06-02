@@ -97,14 +97,75 @@ export interface BusinessPolicySet {
   refs: BusinessPolicyRef[];
 }
 
+export type AcquisitionRequirement =
+  | { type: "wallet.currency"; currencyId: BusinessId; amount: string }
+  | { type: "payment.price"; priceRef: string };
+
+export interface AcquisitionOption {
+  key: string;
+  displayName?: string;
+  requirements: AcquisitionRequirement[];
+  policies?: BusinessPolicySet;
+}
+
 export interface Product {
   id: BusinessId;
   key: string;
   displayName: string;
   grants: Grant[];
+  acquisitionOptions?: AcquisitionOption[];
   policies?: BusinessPolicySet;
   createdAt: ISODateString;
 }
+
+export interface Price {
+  id: BusinessId;
+  key: string;
+  currencyCode: string;
+  amount: string;
+  decimals: number;
+  active: boolean;
+  createdAt: ISODateString;
+}
+
+export interface QuoteAmount {
+  priceRef: string;
+  priceId?: BusinessId;
+  currencyCode: string;
+  amount: string;
+  decimals: number;
+}
+
+export type QuoteStatus = "open" | "expired" | "completed";
+
+export interface Quote {
+  id: BusinessId;
+  subject: SubjectReference;
+  productId: BusinessId;
+  optionKey: string;
+  requirements: AcquisitionRequirement[];
+  amounts: QuoteAmount[];
+  status: QuoteStatus;
+  expiresAt: ISODateString;
+  createdAt: ISODateString;
+}
+
+export type PurchaseStatus = "completed" | "payment_required" | "cancelled";
+
+export interface Purchase {
+  id: BusinessId;
+  subject: SubjectReference;
+  productId: BusinessId;
+  optionKey: string;
+  quoteId?: BusinessId;
+  status: PurchaseStatus;
+  createdAt: ISODateString;
+  completedAt?: ISODateString;
+}
+
+export type ProductPurchaseResult =
+  | { status: "completed"; product: Product; purchase: Purchase }
+  | { status: "payment_required"; product: Product; purchase: Purchase; quote: Quote };
 
 export interface Plan {
   id: BusinessId;

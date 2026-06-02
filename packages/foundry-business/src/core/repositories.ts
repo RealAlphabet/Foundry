@@ -15,7 +15,11 @@ import type {
   LedgerEntry,
   LedgerTransaction,
   Plan,
+  Price,
   Product,
+  Purchase,
+  Quote,
+  QuoteStatus,
   SubjectReference,
   Subscription,
   Wallet
@@ -62,6 +66,25 @@ export interface ProductRepository {
   create(input: Omit<Product, "id" | "createdAt">): Promise<Product>;
   findById(id: BusinessId): Promise<Product | null>;
   list(): Promise<Product[]>;
+}
+
+export interface PriceRepository {
+  create(input: Omit<Price, "id" | "createdAt">): Promise<Price>;
+  findById(id: BusinessId): Promise<Price | null>;
+  findByKey(key: string): Promise<Price | null>;
+  list(): Promise<Price[]>;
+}
+
+export interface QuoteRepository {
+  create(input: Omit<Quote, "id" | "createdAt">): Promise<Quote>;
+  findById(id: BusinessId): Promise<Quote | null>;
+  updateStatus(id: BusinessId, status: QuoteStatus): Promise<Quote>;
+}
+
+export interface PurchaseRepository {
+  create(input: Omit<Purchase, "id" | "createdAt">): Promise<Purchase>;
+  findById(id: BusinessId): Promise<Purchase | null>;
+  updateStatus(id: BusinessId, status: Purchase["status"], completedAt?: string): Promise<Purchase>;
 }
 
 export interface PlanRepository {
@@ -124,6 +147,9 @@ export interface BusinessRepositories {
   inventory: InventoryRepository;
   entitlements: EntitlementRepository;
   products: ProductRepository;
+  prices: PriceRepository;
+  quotes: QuoteRepository;
+  purchases: PurchaseRepository;
   plans: PlanRepository;
   subscriptions: SubscriptionRepository;
   coupons: CouponRepository;

@@ -9,7 +9,48 @@ export type BusinessPolicySetMode = "all" | "any";
 export type BusinessPolicyRefMode = "required" | "advisory";
 export interface BusinessPolicyRef { name: string; config?: unknown; mode?: BusinessPolicyRefMode }
 export interface BusinessPolicySet { mode?: BusinessPolicySetMode; refs: BusinessPolicyRef[] }
-export interface BusinessProduct { id: string; key: string; displayName: string; grants: unknown[]; policies?: BusinessPolicySet; createdAt: string }
+export type BusinessAcquisitionRequirement =
+  | { type: "wallet.currency"; currencyId: string; amount: string }
+  | { type: "payment.price"; priceRef: string };
+export interface BusinessAcquisitionOption {
+  key: string;
+  displayName?: string;
+  requirements: BusinessAcquisitionRequirement[];
+  policies?: BusinessPolicySet;
+}
+export interface BusinessProduct { id: string; key: string; displayName: string; grants: unknown[]; acquisitionOptions?: BusinessAcquisitionOption[]; policies?: BusinessPolicySet; createdAt: string }
+export interface BusinessPrice { id: string; key: string; currencyCode: string; amount: string; decimals: number; active: boolean; createdAt: string }
+export interface BusinessQuoteAmount { priceRef: string; priceId?: string; currencyCode: string; amount: string; decimals: number }
+export interface BusinessQuote {
+  id: string;
+  subject: BusinessSubjectReference;
+  productId: string;
+  optionKey: string;
+  requirements: BusinessAcquisitionRequirement[];
+  amounts: BusinessQuoteAmount[];
+  status: "open" | "expired" | "completed";
+  expiresAt: string;
+  createdAt: string;
+}
+export interface BusinessPurchase {
+  id: string;
+  subject: BusinessSubjectReference;
+  productId: string;
+  optionKey: string;
+  quoteId?: string;
+  status: "completed" | "payment_required" | "cancelled";
+  createdAt: string;
+  completedAt?: string;
+}
+export type BusinessProductPurchaseResult =
+  | { status: "completed"; product: BusinessProduct; purchase: BusinessPurchase }
+  | { status: "payment_required"; product: BusinessProduct; purchase: BusinessPurchase; quote: BusinessQuote };
 export interface BusinessPlan { id: string; key: string; groupKey?: string; displayName: string; grants: unknown[]; policies?: BusinessPolicySet; createdAt: string }
 export interface BusinessIdempotentRequest { idempotencyKey?: string }
 export interface BusinessGrantDestinationRequest extends BusinessIdempotentRequest { walletsByCurrencyId?: Record<string, string> }
+export interface BusinessProductPurchaseRequest extends BusinessIdempotentRequest {
+  optionKey: string;
+  walletsByCurrencyId?: Record<string, string>;
+  spendWalletsByCurrencyId?: Record<string, string>;
+  grantWalletsByCurrencyId?: Record<string, string>;
+}

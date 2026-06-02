@@ -17,6 +17,10 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
     try { res.json({ currencies: await services.currencies.list() }); } catch (error) { next(error); }
   });
 
+  router.get("/prices", auth, async (_req, res, next) => {
+    try { res.json({ prices: await services.prices.list() }); } catch (error) { next(error); }
+  });
+
   router.get("/wallets", auth, async (req, res, next) => {
     try { res.json({ wallets: await services.wallets.list(userSubject(req.user!.id)) }); } catch (error) { next(error); }
   });
@@ -47,6 +51,20 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
 
   router.get("/products", auth, async (_req, res, next) => {
     try { res.json({ products: await services.products.list() }); } catch (error) { next(error); }
+  });
+
+  router.post("/products/:id/purchase", auth, async (req, res, next) => {
+    try {
+      res.json({
+        result: await services.products.purchase(userSubject(req.user!.id), routeParam(req.params.id), {
+          optionKey: requiredString(req.body.optionKey, "optionKey"),
+          idempotencyKey: optionalString(req.body.idempotencyKey),
+          walletsByCurrencyId: optionalWalletMap(req.body.walletsByCurrencyId),
+          spendWalletsByCurrencyId: optionalWalletMap(req.body.spendWalletsByCurrencyId),
+          grantWalletsByCurrencyId: optionalWalletMap(req.body.grantWalletsByCurrencyId)
+        })
+      });
+    } catch (error) { next(error); }
   });
 
   router.get("/plans", auth, async (_req, res, next) => {
@@ -99,6 +117,13 @@ function userSubject(userId: string): SubjectReference {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function requiredString(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${field} is required`);
+  }
+  return value;
 }
 
 function optionalWalletMap(value: unknown): Record<string, string> | undefined {

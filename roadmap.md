@@ -417,6 +417,7 @@ Foundry Business dispose maintenant de :
 - inventory definitions et instances ;
 - entitlements ;
 - products, plans, subscriptions ;
+- acquisition options pour acheter un produit via wallet interne ou quote externe ;
 - coupons et gift cards ;
 - un moteur de grants partage ;
 - des policies metier configurables par product, plan, coupon et gift card ;
@@ -514,6 +515,47 @@ Le moteur de grants doit rester petit et deterministe.
 Il applique des avantages.
 
 Il ne decide pas si l'action est autorisee : ce role appartient aux policies.
+
+### Acquisition
+
+Un produit ne porte plus seulement des grants.
+
+Il peut aussi porter des options d'acquisition :
+
+```ts
+acquisitionOptions: [
+  {
+    key: "credits-and-tickets",
+    requirements: [
+      { type: "wallet.currency", currencyId: creditsId, amount: "500" },
+      { type: "wallet.currency", currencyId: ticketsId, amount: "2" }
+    ]
+  },
+  {
+    key: "gems",
+    requirements: [{ type: "wallet.currency", currencyId: gemsId, amount: "100" }]
+  },
+  {
+    key: "card-usd",
+    requirements: [{ type: "payment.price", priceRef: "premium.monthly.usd" }]
+  }
+]
+```
+
+Principe retenu :
+
+- `Product` decrit ce que l'utilisateur obtient ;
+- `AcquisitionOption` decrit comment il peut l'obtenir ;
+- `wallet.currency` debite une currency interne via ledger ;
+- `payment.price` cree une quote et attend un settlement externe ;
+- les montants restent des strings en unite mineure ;
+- aucun provider de paiement n'entre dans Foundry Business.
+
+Pour une option wallet-only, `products.purchase(...)` debite et applique les grants dans une meme transaction.
+
+Pour une option contenant `payment.price`, `products.purchase(...)` retourne `payment_required` avec une quote snapshottee.
+
+Le settlement provider reste volontairement hors MVP actuel.
 
 ### Conditions
 
@@ -860,7 +902,27 @@ Completer :
 - business policies lisibles ;
 - clients admin separes des clients user.
 
-### 13. Migration PostgreSQL / MongoDB - priorite basse apres stabilisation
+### 13. Settlement et payment adapters - priorite haute apres acquisition
+
+La couche acquisition prepare les paiements externes, mais ne finalise pas encore un achat provider.
+
+Prochaines etapes :
+
+- ajouter un service de settlement idempotent ;
+- marquer une quote comme completee ;
+- marquer un purchase comme completed ;
+- appliquer les grants apres confirmation provider ;
+- refuser les quotes expirees ;
+- ajouter events `purchase.payment_required`, `purchase.completed`, `quote.expired` ;
+- fournir des adapters plus tard : Stripe, PayPal, Apple, Google Play.
+
+Regle importante :
+
+Les adapters de paiement ne doivent jamais appliquer eux-memes les grants.
+
+Ils doivent seulement valider le paiement provider et appeler le service Business de settlement.
+
+### 14. Migration PostgreSQL / MongoDB - priorite basse apres stabilisation
 
 Avant d'ajouter un moteur :
 
