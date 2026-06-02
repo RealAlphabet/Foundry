@@ -73,11 +73,26 @@ export type Grant =
   | { type: "entitlement"; key: string; expiresAt?: ISODateString; durationDays?: number }
   | { type: "duration"; durationDays: number };
 
+export type BusinessPolicySetMode = "all" | "any";
+export type BusinessPolicyRefMode = "required" | "advisory";
+
+export interface BusinessPolicyRef<TConfig = unknown> {
+  name: string;
+  config?: TConfig;
+  mode?: BusinessPolicyRefMode;
+}
+
+export interface BusinessPolicySet {
+  mode?: BusinessPolicySetMode;
+  refs: BusinessPolicyRef[];
+}
+
 export interface Product {
   id: BusinessId;
   key: string;
   displayName: string;
   grants: Grant[];
+  policies?: BusinessPolicySet;
   createdAt: ISODateString;
 }
 
@@ -89,6 +104,7 @@ export interface Plan {
   priceAmount?: string;
   durationDays?: number;
   grants: Grant[];
+  policies?: BusinessPolicySet;
   createdAt: ISODateString;
 }
 
@@ -116,6 +132,7 @@ export interface Coupon {
   maxRedemptions?: number;
   redeemedCount: number;
   expiresAt?: ISODateString;
+  policies?: BusinessPolicySet;
   createdAt: ISODateString;
   disabledAt?: ISODateString;
 }
@@ -132,6 +149,7 @@ export interface GiftCard {
   code: string;
   couponId: BusinessId;
   prepaidValue?: string;
+  policies?: BusinessPolicySet;
   createdAt: ISODateString;
   redeemedAt?: ISODateString;
 }

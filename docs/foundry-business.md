@@ -88,6 +88,80 @@ Un grant peut accorder :
 - entitlement ;
 - duration extension.
 
+## Business policies
+
+Products, plans, coupons et gift cards peuvent porter plusieurs policies.
+
+La base stocke seulement les references et leurs configurations :
+
+```ts
+const coupon = await business.services.coupons.create({
+  code: "WELCOME50",
+  effects: [],
+  policies: {
+    mode: "all",
+    refs: [
+      {
+        name: "coupon.max-redemptions-per-subject",
+        config: { limit: 1 }
+      },
+      {
+        name: "subject.has-no-active-subscription",
+        config: { planGroup: "premium" }
+      }
+    ]
+  }
+});
+```
+
+Le code de la policy reste dans l'application ou dans un module Foundry :
+
+```ts
+import { defineBusinessPolicy } from "foundry-business";
+
+business.services.policies.register(
+  defineBusinessPolicy<{ limit: number }>("coupon.max-redemptions-per-subject", {
+    validateConfig(config) {
+      if (!config || typeof config !== "object" || typeof (config as { limit?: unknown }).limit !== "number") {
+        throw new Error("limit is required");
+      }
+      return config as { limit: number };
+    },
+    async evaluate(ctx, config) {
+      if (ctx.target.type !== "coupon") {
+        return { allowed: true };
+      }
+
+      const count = await ctx.repositories.coupons.countRedemptions({
+        couponId: ctx.target.value.id,
+        subjectId: ctx.subjectId
+      });
+
+      return count >= config.limit
+        ? { allowed: false, reason: "coupon.max_redemptions_per_subject_reached" }
+        : { allowed: true };
+    }
+  })
+);
+```
+
+Modes disponibles :
+
+- `all` : toutes les policies requises doivent accepter ;
+- `any` : au moins une policy requise doit accepter ;
+- `advisory` sur une ref : la policy est evaluee mais ne bloque pas l'action.
+
+Les actions actuellement protegees :
+
+```txt
+product.grant
+plan.subscribe
+coupon.redeem
+gift_card.redeem
+```
+
+En cas de refus, Foundry Business emet `business.policy.denied` puis renvoie une `BusinessError` avec le `reason` de la policy.
+
 ## API
 
 Routes utilisateur :

@@ -1,5 +1,6 @@
 import type { EventBus } from "foundation-core";
 import type { BusinessRepositories } from "./repositories.js";
+import { BusinessPolicyRegistry, type BusinessPolicyAction, type BusinessPolicyTarget } from "./policies.js";
 import type {
   BusinessId,
   Coupon,
@@ -172,7 +173,12 @@ export class GrantService {
 }
 
 export class ProductService {
-  constructor(private readonly repos: BusinessRepositories, private readonly grants: GrantService, private readonly events: EventBus) {}
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly grants: GrantService,
+    private readonly events: EventBus,
+    private readonly policies: BusinessPolicyRegistry
+  ) {}
 
   async create(input: Omit<Product, "id" | "createdAt">): Promise<Product> {
     return this.repos.products.create(input);
@@ -185,6 +191,14 @@ export class ProductService {
   async grantProduct(subjectId: string, productId: BusinessId): Promise<Product> {
     const product = await this.repos.products.findById(productId);
     if (!product) throw new BusinessError("Product not found", "product_not_found");
+    await assertBusinessPolicies({
+      action: "product.grant",
+      subjectId,
+      target: { type: "product", value: product },
+      repos: this.repos,
+      policies: this.policies,
+      events: this.events
+    });
     await this.grants.apply(subjectId, product.grants, { referenceType: "product", referenceId: product.id });
     await this.events.emit("product.granted", { productId }, { actorId: subjectId });
     return product;
@@ -192,7 +206,12 @@ export class ProductService {
 }
 
 export class SubscriptionService {
-  constructor(private readonly repos: BusinessRepositories, private readonly grants: GrantService, private readonly events: EventBus) {}
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly grants: GrantService,
+    private readonly events: EventBus,
+    private readonly policies: BusinessPolicyRegistry
+  ) {}
 
   async createPlan(input: Omit<Plan, "id" | "createdAt">): Promise<Plan> {
     return this.repos.plans.create(input);
@@ -205,6 +224,14 @@ export class SubscriptionService {
   async create(subjectId: string, planId: BusinessId): Promise<Subscription> {
     const plan = await this.repos.plans.findById(planId);
     if (!plan) throw new BusinessError("Plan not found", "plan_not_found");
+    await assertBusinessPolicies({
+      action: "plan.subscribe",
+      subjectId,
+      target: { type: "plan", value: plan },
+      repos: this.repos,
+      policies: this.policies,
+      events: this.events
+    });
     const startsAt = new Date().toISOString();
     const expiresAt = plan.durationDays ? addDays(new Date(), plan.durationDays).toISOString() : undefined;
     const subscription = await this.repos.subscriptions.create({
@@ -225,7 +252,12 @@ export class SubscriptionService {
 }
 
 export class CouponService {
-  constructor(private readonly repos: BusinessRepositories, private readonly grants: GrantService, private readonly events: EventBus) {}
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly grants: GrantService,
+    private readonly events: EventBus,
+    private readonly policies: BusinessPolicyRegistry
+  ) {}
 
   async create(input: Omit<Coupon, "id" | "redeemedCount" | "createdAt">): Promise<Coupon> {
     return this.repos.coupons.create(input);
@@ -239,6 +271,14 @@ export class CouponService {
     if (coupon.maxRedemptions !== undefined && coupon.redeemedCount >= coupon.maxRedemptions) {
       throw new BusinessError("Coupon redemption limit reached", "coupon_limit_reached");
     }
+    await assertBusinessPolicies({
+      action: "coupon.redeem",
+      subjectId,
+      target: { type: "coupon", value: coupon },
+      repos: this.repos,
+      policies: this.policies,
+      events: this.events
+    });
 
     await this.repos.coupons.recordRedemption(coupon.id, subjectId);
     const updated = await this.repos.coupons.incrementRedemption(coupon.id);
@@ -253,7 +293,12 @@ export class CouponService {
 }
 
 export class GiftCardService {
-  constructor(private readonly repos: BusinessRepositories, private readonly coupons: CouponService, private readonly events: EventBus) {}
+  constructor(
+    private readonly repos: BusinessRepositories,
+    private readonly coupons: CouponService,
+    private readonly events: EventBus,
+    private readonly policies: BusinessPolicyRegistry
+  ) {}
 
   async create(input: Omit<GiftCard, "id" | "createdAt" | "redeemedAt">): Promise<GiftCard> {
     return this.repos.giftCards.create(input);
@@ -262,6 +307,14 @@ export class GiftCardService {
   async redeem(subjectId: string, code: string): Promise<GiftCard> {
     const giftCard = await this.repos.giftCards.findByCode(code);
     if (!giftCard || giftCard.redeemedAt) throw new BusinessError("Gift card is not redeemable", "gift_card_not_redeemable");
+    await assertBusinessPolicies({
+      action: "gift_card.redeem",
+      subjectId,
+      target: { type: "gift_card", value: giftCard },
+      repos: this.repos,
+      policies: this.policies,
+      events: this.events
+    });
     await this.coupons.redeem(subjectId, code);
     const redeemed = await this.repos.giftCards.markRedeemed(giftCard.id);
     await this.events.emit("gift_card.redeemed", { giftCardId: giftCard.id }, { actorId: subjectId });
@@ -270,6 +323,7 @@ export class GiftCardService {
 }
 
 export interface BusinessServices {
+  policies: BusinessPolicyRegistry;
   currencies: CurrencyService;
   wallets: WalletService;
   ledger: LedgerService;
@@ -282,26 +336,67 @@ export interface BusinessServices {
   giftCards: GiftCardService;
 }
 
-export function createBusinessServices(repos: BusinessRepositories, events: EventBus): BusinessServices {
+export interface CreateBusinessServicesOptions {
+  policies?: BusinessPolicyRegistry;
+}
+
+export function createBusinessServices(repos: BusinessRepositories, events: EventBus, options: CreateBusinessServicesOptions = {}): BusinessServices {
+  const policies = options.policies ?? new BusinessPolicyRegistry();
   const ledger = new LedgerService(repos, events);
   const inventory = new InventoryService(repos, events);
   const entitlements = new EntitlementService(repos, events);
   const grants = new GrantService(repos, ledger, inventory, entitlements);
-  const coupons = new CouponService(repos, grants, events);
+  const coupons = new CouponService(repos, grants, events, policies);
   return {
+    policies,
     currencies: new CurrencyService(repos, events),
     wallets: new WalletService(repos, events),
     ledger,
     inventory,
     entitlements,
     grants,
-    products: new ProductService(repos, grants, events),
-    subscriptions: new SubscriptionService(repos, grants, events),
+    products: new ProductService(repos, grants, events, policies),
+    subscriptions: new SubscriptionService(repos, grants, events, policies),
     coupons,
-    giftCards: new GiftCardService(repos, coupons, events)
+    giftCards: new GiftCardService(repos, coupons, events, policies)
   };
 }
 
 function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+async function assertBusinessPolicies(input: {
+  action: BusinessPolicyAction;
+  subjectId: string;
+  target: BusinessPolicyTarget;
+  repos: BusinessRepositories;
+  policies: BusinessPolicyRegistry;
+  events: EventBus;
+}): Promise<void> {
+  const result = await input.policies.evaluate(input.target.value.policies, {
+    action: input.action,
+    subjectId: input.subjectId,
+    target: input.target,
+    repositories: input.repos,
+    now: new Date()
+  });
+
+  if (result.allowed) {
+    return;
+  }
+
+  await input.events.emit(
+    "business.policy.denied",
+    {
+      action: input.action,
+      targetType: input.target.type,
+      targetId: input.target.value.id,
+      policyName: result.policyName,
+      reason: result.reason
+    },
+    { actorId: input.subjectId }
+  );
+
+  throw new BusinessError(result.publicMessage ?? "Business policy denied", result.reason);
 }

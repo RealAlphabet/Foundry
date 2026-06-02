@@ -1,5 +1,6 @@
 import type { AuthenticationService, EventBus, FoundryModule, FoundryRuntime } from "foundation-core";
 import type { BusinessRepositories } from "./core/repositories.js";
+import type { BusinessPolicyRegistry } from "./core/policies.js";
 import { createBusinessServices, type BusinessServices } from "./core/services.js";
 import { createBusinessRoutes } from "./api/business-routes.js";
 import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrastructure/sqlite/index.js";
@@ -7,6 +8,7 @@ import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrast
 export interface BusinessModuleOptions {
   mountPath?: string;
   repositories?: BusinessRepositories;
+  policies?: BusinessPolicyRegistry;
   sqlite?: SQLiteBusinessOptions;
 }
 
@@ -26,7 +28,7 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
       }
 
       const repositories = options.repositories ?? new SQLiteBusinessPersistence(options.sqlite ?? { path: "foundry-business.sqlite" });
-      const services = createBusinessServices(repositories, events);
+      const services = createBusinessServices(repositories, events, { policies: options.policies });
       module.repositories = repositories;
       module.services = services;
 

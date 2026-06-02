@@ -4,6 +4,7 @@ import type { BusinessRepositories } from "../../core/repositories.js";
 import type {
   Balance,
   BusinessId,
+  BusinessPolicySet,
   Coupon,
   CouponRedemption,
   Currency,
@@ -122,6 +123,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
         key TEXT NOT NULL UNIQUE,
         display_name TEXT NOT NULL,
         grants_json TEXT NOT NULL,
+        policies_json TEXT,
         created_at TEXT NOT NULL
       );
 
@@ -133,6 +135,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
         price_amount TEXT,
         duration_days INTEGER,
         grants_json TEXT NOT NULL,
+        policies_json TEXT,
         created_at TEXT NOT NULL
       );
 
@@ -153,6 +156,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
         max_redemptions INTEGER,
         redeemed_count INTEGER NOT NULL,
         expires_at TEXT,
+        policies_json TEXT,
         created_at TEXT NOT NULL,
         disabled_at TEXT
       );
@@ -169,6 +173,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
         code TEXT NOT NULL UNIQUE,
         coupon_id TEXT NOT NULL,
         prepaid_value TEXT,
+        policies_json TEXT,
         created_at TEXT NOT NULL,
         redeemed_at TEXT
       );
@@ -178,6 +183,18 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
       CREATE INDEX IF NOT EXISTS idx_business_entitlements_subject ON business_entitlements(subject_id);
       CREATE INDEX IF NOT EXISTS idx_business_subscriptions_subject ON business_subscriptions(subject_id);
     `);
+
+    this.ensureColumn("business_products", "policies_json", "TEXT");
+    this.ensureColumn("business_plans", "policies_json", "TEXT");
+    this.ensureColumn("business_coupons", "policies_json", "TEXT");
+    this.ensureColumn("business_gift_cards", "policies_json", "TEXT");
+  }
+
+  private ensureColumn(tableName: string, columnName: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === columnName)) {
+      this.db.prepare(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`).run();
+    }
   }
 }
 
@@ -301,7 +318,9 @@ class SQLiteProductRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Product, "id" | "createdAt">): Promise<Product> {
     const product = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_products VALUES (?, ?, ?, ?, ?)").run(product.id, product.key, product.displayName, JSON.stringify(product.grants), product.createdAt);
+    this.p.db.prepare("INSERT INTO business_products VALUES (?, ?, ?, ?, ?, ?)").run(
+      product.id, product.key, product.displayName, JSON.stringify(product.grants), stringifyPolicySet(product.policies), product.createdAt
+    );
     return product;
   }
   async findById(id: BusinessId): Promise<Product | null> {
@@ -317,8 +336,16 @@ class SQLitePlanRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Plan, "id" | "createdAt">): Promise<Plan> {
     const plan = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_plans VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      plan.id, plan.key, plan.displayName, plan.priceCurrencyId ?? null, plan.priceAmount ?? null, plan.durationDays ?? null, JSON.stringify(plan.grants), plan.createdAt
+    this.p.db.prepare("INSERT INTO business_plans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      plan.id,
+      plan.key,
+      plan.displayName,
+      plan.priceCurrencyId ?? null,
+      plan.priceAmount ?? null,
+      plan.durationDays ?? null,
+      JSON.stringify(plan.grants),
+      stringifyPolicySet(plan.policies),
+      plan.createdAt
     );
     return plan;
   }
@@ -353,14 +380,28 @@ class SQLiteCouponRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<Coupon, "id" | "redeemedCount" | "createdAt">): Promise<Coupon> {
     const coupon = { id: randomUUID(), redeemedCount: 0, createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_coupons VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      coupon.id, coupon.code, JSON.stringify(coupon.effects), coupon.maxRedemptions ?? null, coupon.redeemedCount, coupon.expiresAt ?? null, coupon.createdAt, coupon.disabledAt ?? null
+    this.p.db.prepare("INSERT INTO business_coupons VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      coupon.id,
+      coupon.code,
+      JSON.stringify(coupon.effects),
+      coupon.maxRedemptions ?? null,
+      coupon.redeemedCount,
+      coupon.expiresAt ?? null,
+      stringifyPolicySet(coupon.policies),
+      coupon.createdAt,
+      coupon.disabledAt ?? null
     );
     return coupon;
   }
   async findByCode(code: string): Promise<Coupon | null> {
     const row = this.p.db.prepare("SELECT * FROM business_coupons WHERE code = ?").get(code);
     return row ? mapCoupon(row as Row) : null;
+  }
+  async countRedemptions(input: { couponId: BusinessId; subjectId?: string }): Promise<number> {
+    const row = input.subjectId
+      ? this.p.db.prepare("SELECT COUNT(*) AS count FROM business_coupon_redemptions WHERE coupon_id = ? AND subject_id = ?").get(input.couponId, input.subjectId)
+      : this.p.db.prepare("SELECT COUNT(*) AS count FROM business_coupon_redemptions WHERE coupon_id = ?").get(input.couponId);
+    return Number((row as { count: number }).count);
   }
   async incrementRedemption(id: BusinessId): Promise<Coupon> {
     this.p.db.prepare("UPDATE business_coupons SET redeemed_count = redeemed_count + 1 WHERE id = ?").run(id);
@@ -377,7 +418,14 @@ class SQLiteGiftCardRepository {
   constructor(private readonly p: SQLiteBusinessPersistence) {}
   async create(input: Omit<GiftCard, "id" | "createdAt" | "redeemedAt">): Promise<GiftCard> {
     const giftCard = { id: randomUUID(), createdAt: now(), ...input };
-    this.p.db.prepare("INSERT INTO business_gift_cards VALUES (?, ?, ?, ?, ?, NULL)").run(giftCard.id, giftCard.code, giftCard.couponId, giftCard.prepaidValue ?? null, giftCard.createdAt);
+    this.p.db.prepare("INSERT INTO business_gift_cards VALUES (?, ?, ?, ?, ?, ?, NULL)").run(
+      giftCard.id,
+      giftCard.code,
+      giftCard.couponId,
+      giftCard.prepaidValue ?? null,
+      stringifyPolicySet(giftCard.policies),
+      giftCard.createdAt
+    );
     return giftCard;
   }
   async findByCode(code: string): Promise<GiftCard | null> {
@@ -393,14 +441,16 @@ class SQLiteGiftCardRepository {
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
 const parseGrants = (row: Row): Grant[] => JSON.parse(row.grants_json);
+const parsePolicySet = (row: Row): BusinessPolicySet | undefined => row.policies_json ? JSON.parse(row.policies_json) : undefined;
+const stringifyPolicySet = (policies: BusinessPolicySet | undefined): string | null => policies ? JSON.stringify(policies) : null;
 const mapCurrency = (row: Row): Currency => ({ id: row.id, code: row.code, displayName: row.display_name, decimals: row.decimals, transferable: Boolean(row.transferable), createdAt: row.created_at });
 const mapWallet = (row: Row): Wallet => ({ id: row.id, ownerId: row.owner_id, createdAt: row.created_at });
 const mapLedgerTransaction = (row: Row): LedgerTransaction => ({ id: row.id, reason: row.reason, referenceType: row.reference_type ?? undefined, referenceId: row.reference_id ?? undefined, createdAt: row.created_at });
 const mapInventoryDefinition = (row: Row): InventoryItemDefinition => ({ id: row.id, key: row.key, displayName: row.display_name, stackable: Boolean(row.stackable), metadata: JSON.parse(row.metadata_json), createdAt: row.created_at });
 const mapInventoryItem = (row: Row): InventoryItemInstance => ({ id: row.id, definitionId: row.definition_id, ownerId: row.owner_id, quantity: row.quantity, metadata: JSON.parse(row.metadata_json), createdAt: row.created_at, revokedAt: row.revoked_at ?? undefined });
 const mapEntitlement = (row: Row): Entitlement => ({ id: row.id, key: row.key, subjectId: row.subject_id, expiresAt: row.expires_at ?? undefined, createdAt: row.created_at, revokedAt: row.revoked_at ?? undefined });
-const mapProduct = (row: Row): Product => ({ id: row.id, key: row.key, displayName: row.display_name, grants: parseGrants(row), createdAt: row.created_at });
-const mapPlan = (row: Row): Plan => ({ id: row.id, key: row.key, displayName: row.display_name, priceCurrencyId: row.price_currency_id ?? undefined, priceAmount: row.price_amount ?? undefined, durationDays: row.duration_days ?? undefined, grants: parseGrants(row), createdAt: row.created_at });
+const mapProduct = (row: Row): Product => ({ id: row.id, key: row.key, displayName: row.display_name, grants: parseGrants(row), policies: parsePolicySet(row), createdAt: row.created_at });
+const mapPlan = (row: Row): Plan => ({ id: row.id, key: row.key, displayName: row.display_name, priceCurrencyId: row.price_currency_id ?? undefined, priceAmount: row.price_amount ?? undefined, durationDays: row.duration_days ?? undefined, grants: parseGrants(row), policies: parsePolicySet(row), createdAt: row.created_at });
 const mapSubscription = (row: Row): Subscription => ({ id: row.id, subjectId: row.subject_id, planId: row.plan_id, status: row.status, startsAt: row.starts_at, expiresAt: row.expires_at ?? undefined, cancelledAt: row.cancelled_at ?? undefined });
-const mapCoupon = (row: Row): Coupon => ({ id: row.id, code: row.code, effects: JSON.parse(row.effects_json), maxRedemptions: row.max_redemptions ?? undefined, redeemedCount: row.redeemed_count, expiresAt: row.expires_at ?? undefined, createdAt: row.created_at, disabledAt: row.disabled_at ?? undefined });
-const mapGiftCard = (row: Row): GiftCard => ({ id: row.id, code: row.code, couponId: row.coupon_id, prepaidValue: row.prepaid_value ?? undefined, createdAt: row.created_at, redeemedAt: row.redeemed_at ?? undefined });
+const mapCoupon = (row: Row): Coupon => ({ id: row.id, code: row.code, effects: JSON.parse(row.effects_json), maxRedemptions: row.max_redemptions ?? undefined, redeemedCount: row.redeemed_count, expiresAt: row.expires_at ?? undefined, policies: parsePolicySet(row), createdAt: row.created_at, disabledAt: row.disabled_at ?? undefined });
+const mapGiftCard = (row: Row): GiftCard => ({ id: row.id, code: row.code, couponId: row.coupon_id, prepaidValue: row.prepaid_value ?? undefined, policies: parsePolicySet(row), createdAt: row.created_at, redeemedAt: row.redeemed_at ?? undefined });

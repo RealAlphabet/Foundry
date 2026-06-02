@@ -3,7 +3,7 @@ import test from "node:test";
 import { PersistentEventBus } from "../src/core/services/event-bus.js";
 import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
 import { SQLiteEventRepository } from "../src/infrastructure/sqlite/sqlite-event-repository.js";
-import { createBusinessServices, SQLiteBusinessPersistence } from "../packages/foundry-business/src/index.js";
+import { createBusinessServices, defineBusinessPolicy, SQLiteBusinessPersistence } from "../packages/foundry-business/src/index.js";
 
 function setup() {
   const core = new SQLiteConnection({ path: ":memory:" });
@@ -94,5 +94,86 @@ test("coupon and gift card reuse grant redemption logic", async () => {
   const wallet = (await services.wallets.list("user-1"))[0];
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "100");
   await assert.rejects(() => services.giftCards.redeem("user-1", "GIFT-100"));
+  core.close();
+});
+
+test("business policies can deny configured coupon redemption", async () => {
+  const { core, services } = setup();
+  const currency = await services.currencies.create({
+    code: "credits",
+    displayName: "Credits",
+    decimals: 0
+  });
+  services.policies.register(
+    defineBusinessPolicy<{ blockedSubjectId: string }>("subject.not-blocked", {
+      validateConfig(config) {
+        if (!config || typeof config !== "object" || typeof (config as { blockedSubjectId?: unknown }).blockedSubjectId !== "string") {
+          throw new Error("blockedSubjectId is required");
+        }
+        return config as { blockedSubjectId: string };
+      },
+      evaluate(ctx, config) {
+        return ctx.subjectId === config.blockedSubjectId
+          ? { allowed: false, reason: "subject_blocked_for_coupon" }
+          : { allowed: true };
+      }
+    })
+  );
+  await services.coupons.create({
+    code: "PRIVATE",
+    effects: [
+      {
+        type: "grant",
+        grants: [{ type: "currency", currencyId: currency.id, amount: "100" }]
+      }
+    ],
+    policies: {
+      refs: [{ name: "subject.not-blocked", config: { blockedSubjectId: "user-1" } }]
+    }
+  });
+
+  await assert.rejects(() => services.coupons.redeem("user-1", "PRIVATE"), { code: "subject_blocked_for_coupon" });
+  assert.equal((await services.wallets.list("user-1")).length, 0);
+  core.close();
+});
+
+test("business policy sets support any mode and advisory policies", async () => {
+  const { core, services } = setup();
+  const currency = await services.currencies.create({
+    code: "tickets",
+    displayName: "Tickets",
+    decimals: 0
+  });
+  services.policies.register(
+    defineBusinessPolicy("always-deny", {
+      evaluate() {
+        return { allowed: false, reason: "always_denied" };
+      }
+    })
+  );
+  services.policies.register(
+    defineBusinessPolicy("always-allow", {
+      evaluate() {
+        return { allowed: true };
+      }
+    })
+  );
+  const product = await services.products.create({
+    key: "event-ticket",
+    displayName: "Event Ticket",
+    grants: [{ type: "currency", currencyId: currency.id, amount: "1" }],
+    policies: {
+      mode: "any",
+      refs: [
+        { name: "always-deny" },
+        { name: "always-allow" },
+        { name: "always-deny", mode: "advisory" }
+      ]
+    }
+  });
+
+  await services.products.grantProduct("user-1", product.id);
+  const wallet = (await services.wallets.list("user-1"))[0];
+  assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "1");
   core.close();
 });

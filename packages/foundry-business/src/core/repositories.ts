@@ -73,6 +73,7 @@ export interface SubscriptionRepository {
 export interface CouponRepository {
   create(input: Omit<Coupon, "id" | "redeemedCount" | "createdAt">): Promise<Coupon>;
   findByCode(code: string): Promise<Coupon | null>;
+  countRedemptions(input: { couponId: BusinessId; subjectId?: string }): Promise<number>;
   incrementRedemption(id: BusinessId): Promise<Coupon>;
   recordRedemption(couponId: BusinessId, subjectId: string): Promise<CouponRedemption>;
 }
