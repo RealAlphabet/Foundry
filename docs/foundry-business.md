@@ -89,13 +89,68 @@ await business.services.ledger.transact({
 
 Par defaut, une transaction qui rendrait une balance negative est refusee.
 
+## Wallet resolution
+
+Foundry Business ne choisit jamais un wallet implicitement pour un grant currency.
+
+Les montants sont definis dans les grants :
+
+```ts
+const product = await business.services.products.create({
+  key: "starter-pack",
+  displayName: "Starter Pack",
+  grants: [
+    { type: "currency", currencyId: creditsId, amount: "1000" },
+    { type: "currency", currencyId: gemsId, amount: "50" }
+  ]
+});
+```
+
+La destination est fournie au moment d'appliquer le produit :
+
+```ts
+await business.services.products.grantProduct(subject, product.id, {
+  walletsByCurrencyId: {
+    [creditsId]: creditsWalletId,
+    [gemsId]: gemsWalletId
+  }
+});
+```
+
+Si aucun wallet ne peut etre resolu, Foundry Business renvoie :
+
+```txt
+wallet_resolution_required
+```
+
+Le resolver strict fourni par defaut accepte :
+
+- `grant.walletId` pour les appels bas niveau explicites ;
+- `walletsByCurrencyId[currencyId]` dans le contexte d'application.
+
+Il refuse :
+
+- un wallet manquant ;
+- un wallet inexistant ;
+- un wallet qui n'appartient pas au subject.
+
+Les policies ne choisissent pas le wallet.
+
+Elles decident seulement si l'action est autorisee.
+
+Un projet peut injecter son propre `WalletResolver` dans `createBusinessModule(...)`, mais le comportement recommande reste : pas de wallet par defaut cache.
+
 ## Transactions et idempotence
 
 Les operations multi-repositories passent par le transaction manager Business.
 
 ```ts
 await business.services.idempotency.run("webhook", eventId, async () => {
-  return business.services.coupons.redeem(subject, "WELCOME");
+  return business.services.coupons.redeem(subject, "WELCOME", {
+    walletsByCurrencyId: {
+      [creditsCurrencyId]: creditsWalletId
+    }
+  });
 });
 ```
 
@@ -114,7 +169,10 @@ await business.repositories.transactions.run(async (tx) => {
       transferable: true
     }));
 
-  const wallet = (await tx.wallets.listByOwner(subject))[0] ?? (await tx.wallets.create(subject));
+  const wallet = await tx.wallets.findById(walletId);
+  if (!wallet || wallet.owner.type !== subject.type || wallet.owner.id !== subject.id) {
+    throw new Error("Wallet not found for subject");
+  }
 
   await tx.ledger.transact({
     transaction: {
@@ -330,6 +388,9 @@ await business.balances.list();
 await business.inventory.list();
 await business.entitlements.list();
 await business.subscriptions.create("plan-id", {
-  idempotencyKey: "subscribe:user:plan"
+  idempotencyKey: "subscribe:user:plan",
+  walletsByCurrencyId: {
+    [creditsCurrencyId]: creditsWalletId
+  }
 });
 ```

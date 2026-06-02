@@ -3,6 +3,7 @@ import type { AmountPolicy } from "./core/types.js";
 import type { BusinessRepositories } from "./core/repositories.js";
 import type { BusinessPolicyRegistry } from "./core/policies.js";
 import type { CouponEffectProcessorRegistry } from "./core/effects.js";
+import type { WalletResolver } from "./core/wallet-resolution.js";
 import { createBusinessServices, type BusinessServices } from "./core/services.js";
 import { createBusinessRoutes } from "./api/business-routes.js";
 import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrastructure/sqlite/index.js";
@@ -13,6 +14,7 @@ export interface BusinessModuleOptions {
   policies?: BusinessPolicyRegistry;
   effects?: CouponEffectProcessorRegistry;
   amountPolicy?: AmountPolicy;
+  walletResolver?: WalletResolver;
   sqlite?: SQLiteBusinessOptions;
 }
 
@@ -39,6 +41,7 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
         policies: options.policies,
         effects: options.effects,
         amountPolicy: options.amountPolicy,
+        walletResolver: options.walletResolver,
         observability: runtime.observability
       });
       module.repositories = repositories;

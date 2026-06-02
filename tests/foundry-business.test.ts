@@ -22,6 +22,11 @@ function setup() {
   return { core, business, services };
 }
 
+async function walletFor(services: ReturnType<typeof setup>["services"], currencyId: string, subject = user()) {
+  const wallet = await services.wallets.create(subject);
+  return { wallet, walletsByCurrencyId: { [currencyId]: wallet.id } };
+}
+
 test("amount helpers parse and format minor units", () => {
   assert.equal(parseAmount("10.50", { decimals: 2 }), "1050");
   assert.equal(formatAmount("1050", { decimals: 2 }), "10.50");
@@ -108,14 +113,32 @@ test("grant service applies product currencies inventory and entitlements", asyn
       { type: "entitlement", key: "Premium", durationDays: 30 }
     ]
   });
+  const { wallet, walletsByCurrencyId } = await walletFor(services, currency.id);
 
-  await services.products.grantProduct(user(), product.id);
+  await services.products.grantProduct(user(), product.id, { walletsByCurrencyId });
 
-  const wallet = (await services.wallets.list(user()))[0];
   assert.equal(wallet.owner.id, "user-1");
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "50");
   assert.equal((await services.inventory.list(user())).length, 1);
   assert.equal((await services.entitlements.list(user()))[0]?.key, "Premium");
+  core.close();
+});
+
+test("currency grants require an explicit wallet destination", async () => {
+  const { core, services } = setup();
+  const currency = await services.currencies.create({
+    code: "stars",
+    displayName: "Stars",
+    decimals: 0
+  });
+  const product = await services.products.create({
+    key: "stars-pack",
+    displayName: "Stars Pack",
+    grants: [{ type: "currency", currencyId: currency.id, amount: "10" }]
+  });
+
+  await assert.rejects(() => services.products.grantProduct(user(), product.id), { code: "wallet_resolution_required" });
+  assert.equal((await services.wallets.list(user())).length, 0);
   core.close();
 });
 
@@ -141,11 +164,11 @@ test("coupon and gift card reuse grant redemption logic", async () => {
     couponId: coupon.id,
     prepaidValue: "100"
   });
+  const { wallet, walletsByCurrencyId } = await walletFor(services, currency.id);
 
-  await services.giftCards.redeem(user(), "GIFT-100");
-  const wallet = (await services.wallets.list(user()))[0];
+  await services.giftCards.redeem(user(), "GIFT-100", { walletsByCurrencyId });
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "100");
-  await assert.rejects(() => services.giftCards.redeem(user(), "GIFT-100"));
+  await assert.rejects(() => services.giftCards.redeem(user(), "GIFT-100", { walletsByCurrencyId }));
   core.close();
 });
 
@@ -156,11 +179,11 @@ test("coupon idempotency prevents duplicate grants", async () => {
     code: "ONCE",
     effects: [{ type: "grant", grants: [{ type: "currency", currencyId: currency.id, amount: "25" }] }]
   });
+  const { wallet, walletsByCurrencyId } = await walletFor(services, currency.id);
 
-  await services.coupons.redeem(user(), "ONCE", { idempotencyKey: "redeem-once" });
-  await services.coupons.redeem(user(), "ONCE", { idempotencyKey: "redeem-once" });
+  await services.coupons.redeem(user(), "ONCE", { idempotencyKey: "redeem-once", walletsByCurrencyId });
+  await services.coupons.redeem(user(), "ONCE", { idempotencyKey: "redeem-once", walletsByCurrencyId });
 
-  const wallet = (await services.wallets.list(user()))[0];
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "25");
   core.close();
 });
@@ -256,9 +279,9 @@ test("business policy sets support any mode and advisory policies", async () => 
       ]
     }
   });
+  const { wallet, walletsByCurrencyId } = await walletFor(services, currency.id);
 
-  await services.products.grantProduct(user(), product.id);
-  const wallet = (await services.wallets.list(user()))[0];
+  await services.products.grantProduct(user(), product.id, { walletsByCurrencyId });
   assert.equal((await services.wallets.balances(wallet.id))[0]?.amount, "1");
   core.close();
 });

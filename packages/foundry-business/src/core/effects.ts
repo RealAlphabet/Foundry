@@ -1,11 +1,13 @@
 import type { BusinessRepositories } from "./repositories.js";
 import type { CouponEffect, SubjectReference } from "./types.js";
+import type { WalletResolutionContext } from "./wallet-resolution.js";
 
 export interface CouponEffectContext {
   subject: SubjectReference;
   referenceType: string;
   referenceId: string;
   repositories: BusinessRepositories;
+  walletResolution?: WalletResolutionContext;
   subscriptionId?: string;
 }
 
@@ -40,7 +42,11 @@ export class CouponEffectProcessorRegistry {
 }
 
 export function createDefaultCouponEffectProcessors(input: {
-  applyGrants: (subject: SubjectReference, grants: Extract<CouponEffect, { type: "grant" }>["grants"], context: { referenceType: string; referenceId: string }) => Promise<void>;
+  applyGrants: (
+    subject: SubjectReference,
+    grants: Extract<CouponEffect, { type: "grant" }>["grants"],
+    context: { referenceType: string; referenceId: string } & WalletResolutionContext
+  ) => Promise<void>;
 }): CouponEffectProcessorRegistry {
   const registry = new CouponEffectProcessorRegistry();
 
@@ -49,7 +55,8 @@ export function createDefaultCouponEffectProcessors(input: {
     async apply(effect, ctx) {
       await input.applyGrants(ctx.subject, effect.grants, {
         referenceType: ctx.referenceType,
-        referenceId: ctx.referenceId
+        referenceId: ctx.referenceId,
+        ...ctx.walletResolution
       });
     }
   });

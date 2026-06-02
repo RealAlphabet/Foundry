@@ -29,15 +29,19 @@ http://localhost:4100/example/diagnostics
 Trigger the multi-repository transaction:
 
 ```bash
-curl -X POST http://localhost:4100/example/grant-starter \
+curl -X POST http://localhost:4100/example/wallets \
   -H "Content-Type: application/json" \
   -d "{\"userId\":\"demo-user\"}"
+
+curl -X POST http://localhost:4100/example/grant-starter \
+  -H "Content-Type: application/json" \
+  -d "{\"userId\":\"demo-user\",\"walletId\":\"wallet-id-from-previous-call\"}"
 ```
 
 The route does this inside `business.repositories.transactions.run(...)`:
 
 - creates or loads the `credits` currency ;
-- creates or loads the user's wallet ;
+- verifies the explicit wallet belongs to the subject ;
 - writes a ledger transaction with an idempotency key ;
 - grants an entitlement ;
 - writes an outbox event.

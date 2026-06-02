@@ -30,6 +30,12 @@ import type {
   Subscription,
   Wallet
 } from "./types.js";
+import {
+  StrictWalletResolver,
+  WalletResolutionError,
+  type WalletResolutionContext,
+  type WalletResolver
+} from "./wallet-resolution.js";
 
 export class BusinessError extends Error {
   constructor(message: string, readonly code: string) {
@@ -189,23 +195,38 @@ export class GrantService {
     private readonly ledger: LedgerService,
     private readonly inventory: InventoryService,
     private readonly entitlements: EntitlementService,
-    private readonly amountPolicy: AmountPolicy
+    private readonly amountPolicy: AmountPolicy,
+    private readonly walletResolver: WalletResolver
   ) {}
 
-  async apply(subject: SubjectReference, grants: Grant[], context: { referenceType: string; referenceId: string }): Promise<void> {
+  async apply(
+    subject: SubjectReference,
+    grants: Grant[],
+    context: { referenceType: string; referenceId: string } & WalletResolutionContext
+  ): Promise<void> {
     validateGrants(grants, this.amountPolicy);
-    let wallet = (await this.repos.wallets.listByOwner(subject))[0];
-    if (!wallet && grants.some((grant) => grant.type === "currency")) {
-      wallet = await this.repos.wallets.create(subject);
-    }
 
-    const ledgerEntries = grants
-      .filter((grant): grant is Extract<Grant, { type: "currency" }> => grant.type === "currency")
-      .map((grant) => ({
-        walletId: grant.walletId ?? wallet.id,
-        currencyId: grant.currencyId,
-        amount: grant.amount
-      }));
+    const ledgerEntries = [];
+    for (const grant of grants.filter((grant): grant is Extract<Grant, { type: "currency" }> => grant.type === "currency")) {
+      try {
+        const resolved = await this.walletResolver.resolve({
+          subject,
+          grant,
+          context,
+          repositories: this.repos
+        });
+        ledgerEntries.push({
+          walletId: resolved.walletId,
+          currencyId: grant.currencyId,
+          amount: grant.amount
+        });
+      } catch (error) {
+        if (error instanceof WalletResolutionError) {
+          throw new BusinessError(error.message, error.code);
+        }
+        throw error;
+      }
+    }
 
     if (ledgerEntries.length) {
       await this.ledger.transact({
@@ -248,7 +269,7 @@ export class ProductService {
     return this.repos.products.list();
   }
 
-  async grantProduct(subject: SubjectReference, productId: BusinessId): Promise<Product> {
+  async grantProduct(subject: SubjectReference, productId: BusinessId, options: WalletResolutionContext = {}): Promise<Product> {
     return this.repos.transactions.run(async () => {
       const product = await this.repos.products.findById(productId);
       if (!product) throw new BusinessError("Product not found", "product_not_found");
@@ -261,7 +282,7 @@ export class ProductService {
         events: this.events,
         observability: this.observability
       });
-      await this.grants.apply(subject, product.grants, { referenceType: "product", referenceId: product.id });
+      await this.grants.apply(subject, product.grants, { referenceType: "product", referenceId: product.id, ...options });
       await this.events.emit("product.granted", { productId }, subject);
       return product;
     });
@@ -288,7 +309,7 @@ export class SubscriptionService {
     return this.repos.plans.list();
   }
 
-  async create(subject: SubjectReference, planId: BusinessId, options: { idempotencyKey?: string } = {}): Promise<Subscription> {
+  async create(subject: SubjectReference, planId: BusinessId, options: { idempotencyKey?: string } & WalletResolutionContext = {}): Promise<Subscription> {
     return this.repos.transactions.run(async () => {
       const operation = async () => {
         const plan = await this.repos.plans.findById(planId);
@@ -311,7 +332,7 @@ export class SubscriptionService {
           startsAt,
           expiresAt
         });
-        await this.grants.apply(subject, plan.grants, { referenceType: "subscription", referenceId: subscription.id });
+        await this.grants.apply(subject, plan.grants, { referenceType: "subscription", referenceId: subscription.id, ...options });
         await this.events.emit("subscription.created", { subscriptionId: subscription.id }, subject);
         this.observability.metrics.increment("foundry.business.subscription.created", 1, { planId });
         return subscription;
@@ -354,7 +375,7 @@ export class CouponService {
     return this.repos.coupons.create(input);
   }
 
-  async redeem(subject: SubjectReference, code: string, options: { idempotencyKey?: string } = {}): Promise<Coupon> {
+  async redeem(subject: SubjectReference, code: string, options: { idempotencyKey?: string } & WalletResolutionContext = {}): Promise<Coupon> {
     return this.repos.transactions.run(async () => {
       const operation = async () => {
         const coupon = await this.repos.coupons.findByCode(code);
@@ -383,7 +404,8 @@ export class CouponService {
               subject,
               referenceType: "coupon",
               referenceId: coupon.id,
-              repositories: this.repos
+              repositories: this.repos,
+              walletResolution: options
             });
             span.end();
           } catch (error) {
@@ -432,7 +454,7 @@ export class GiftCardService {
     return this.repos.giftCards.create(input);
   }
 
-  async redeem(subject: SubjectReference, code: string, options: { idempotencyKey?: string } = {}): Promise<GiftCard> {
+  async redeem(subject: SubjectReference, code: string, options: { idempotencyKey?: string } & WalletResolutionContext = {}): Promise<GiftCard> {
     return this.repos.transactions.run(async () => {
       const giftCard = await this.repos.giftCards.findByCode(code);
       if (!giftCard || giftCard.redeemedAt) throw new BusinessError("Gift card is not redeemable", "gift_card_not_redeemable");
@@ -536,6 +558,7 @@ export interface CreateBusinessServicesOptions {
   policies?: BusinessPolicyRegistry;
   effects?: CouponEffectProcessorRegistry;
   amountPolicy?: AmountPolicy;
+  walletResolver?: WalletResolver;
   registerStandardPolicies?: boolean;
   observability?: FoundryObservability;
 }
@@ -544,6 +567,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
   const amountPolicy = options.amountPolicy ?? defaultAmountPolicy;
   const observability = options.observability ?? createLocalNoopObservability();
   const policies = options.policies ?? new BusinessPolicyRegistry();
+  const walletResolver = options.walletResolver ?? new StrictWalletResolver();
   if (options.registerStandardPolicies ?? true) {
     for (const policy of createStandardBusinessPolicies()) {
       if (!policies.has(policy.name)) policies.register(policy);
@@ -553,7 +577,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
   const ledger = new LedgerService(repos, eventPublisher, amountPolicy, observability);
   const inventory = new InventoryService(repos, eventPublisher);
   const entitlements = new EntitlementService(repos, eventPublisher);
-  const grants = new GrantService(repos, ledger, inventory, entitlements, amountPolicy);
+  const grants = new GrantService(repos, ledger, inventory, entitlements, amountPolicy, walletResolver);
   const effects = options.effects ?? createDefaultCouponEffectProcessors({
     applyGrants: (subject, grantsToApply, context) => grants.apply(subject, grantsToApply, context)
   });

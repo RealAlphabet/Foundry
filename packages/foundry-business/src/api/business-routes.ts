@@ -61,7 +61,8 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
     try {
       res.status(201).json({
         subscription: await services.subscriptions.create(userSubject(req.user!.id), req.body.planId, {
-          idempotencyKey: optionalString(req.body.idempotencyKey)
+          idempotencyKey: optionalString(req.body.idempotencyKey),
+          walletsByCurrencyId: optionalWalletMap(req.body.walletsByCurrencyId)
         })
       });
     } catch (error) { next(error); }
@@ -71,7 +72,8 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
     try {
       res.json({
         coupon: await services.coupons.redeem(userSubject(req.user!.id), routeParam(req.params.code), {
-          idempotencyKey: optionalString(req.body.idempotencyKey)
+          idempotencyKey: optionalString(req.body.idempotencyKey),
+          walletsByCurrencyId: optionalWalletMap(req.body.walletsByCurrencyId)
         })
       });
     } catch (error) { next(error); }
@@ -81,7 +83,8 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
     try {
       res.json({
         giftCard: await services.giftCards.redeem(userSubject(req.user!.id), routeParam(req.params.code), {
-          idempotencyKey: optionalString(req.body.idempotencyKey)
+          idempotencyKey: optionalString(req.body.idempotencyKey),
+          walletsByCurrencyId: optionalWalletMap(req.body.walletsByCurrencyId)
         })
       });
     } catch (error) { next(error); }
@@ -96,6 +99,15 @@ function userSubject(userId: string): SubjectReference {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function optionalWalletMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value);
+  if (!entries.every(([key, walletId]) => key.length > 0 && typeof walletId === "string" && walletId.length > 0)) {
+    throw new Error("walletsByCurrencyId must be a record of currency ids to wallet ids");
+  }
+  return Object.fromEntries(entries) as Record<string, string>;
 }
 
 function routeParam(value: string | string[] | undefined): string {

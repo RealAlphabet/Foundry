@@ -87,6 +87,21 @@ foundry.app.get("/example/diagnostics", async (_req, res) => {
   res.json(await diagnostics.collect());
 });
 
+foundry.app.post("/example/wallets", async (req, res, next) => {
+  try {
+    const business = requireBusinessModule(businessModule);
+    const subject: SubjectReference = {
+      type: "user",
+      id: typeof req.body.userId === "string" ? req.body.userId : "demo-user"
+    };
+
+    const wallet = await business.services.wallets.create(subject);
+    res.status(201).json({ wallet });
+  } catch (error) {
+    next(error);
+  }
+});
+
 foundry.app.post("/example/grant-starter", async (req, res, next) => {
   try {
     const business = requireBusinessModule(businessModule);
@@ -94,6 +109,11 @@ foundry.app.post("/example/grant-starter", async (req, res, next) => {
       type: "user",
       id: typeof req.body.userId === "string" ? req.body.userId : "demo-user"
     };
+    const walletId = typeof req.body.walletId === "string" ? req.body.walletId : undefined;
+    if (!walletId) {
+      res.status(400).json({ error: "walletId is required" });
+      return;
+    }
 
     const result = await business.repositories.transactions.run(async (tx) => {
       const currency =
@@ -105,7 +125,10 @@ foundry.app.post("/example/grant-starter", async (req, res, next) => {
           transferable: true
         }));
 
-      const wallet = (await tx.wallets.listByOwner(subject))[0] ?? (await tx.wallets.create(subject));
+      const wallet = await tx.wallets.findById(walletId);
+      if (!wallet || wallet.owner.type !== subject.type || wallet.owner.id !== subject.id) {
+        throw new Error("Wallet not found for subject");
+      }
 
       const ledger = await tx.ledger.transact({
         transaction: {

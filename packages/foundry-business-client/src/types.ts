@@ -12,3 +12,4 @@ export interface BusinessPolicySet { mode?: BusinessPolicySetMode; refs: Busines
 export interface BusinessProduct { id: string; key: string; displayName: string; grants: unknown[]; policies?: BusinessPolicySet; createdAt: string }
 export interface BusinessPlan { id: string; key: string; groupKey?: string; displayName: string; grants: unknown[]; policies?: BusinessPolicySet; createdAt: string }
 export interface BusinessIdempotentRequest { idempotencyKey?: string }
+export interface BusinessGrantDestinationRequest extends BusinessIdempotentRequest { walletsByCurrencyId?: Record<string, string> }
