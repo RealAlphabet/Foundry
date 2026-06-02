@@ -5,6 +5,7 @@ import type {
   BusinessOutboxEvent,
   Coupon,
   CouponRedemption,
+  CursorPagination,
   Currency,
   Entitlement,
   GiftCard,
@@ -14,6 +15,7 @@ import type {
   InventoryItemInstance,
   LedgerEntry,
   LedgerTransaction,
+  PaginatedResult,
   Plan,
   Price,
   Product,
@@ -78,7 +80,7 @@ export interface PriceRepository {
 export interface QuoteRepository {
   create(input: Omit<Quote, "id" | "createdAt">): Promise<Quote>;
   findById(id: BusinessId): Promise<Quote | null>;
-  listBySubject(subject: SubjectReference, options?: { limit?: number; offset?: number }): Promise<Quote[]>;
+  listBySubject(subject: SubjectReference, options?: CursorPagination): Promise<PaginatedResult<Quote>>;
   listOpenExpired(now: string, limit?: number): Promise<Quote[]>;
   updateStatus(id: BusinessId, status: QuoteStatus): Promise<Quote>;
 }
@@ -87,7 +89,7 @@ export interface PurchaseRepository {
   create(input: Omit<Purchase, "id" | "createdAt">): Promise<Purchase>;
   findById(id: BusinessId): Promise<Purchase | null>;
   findByQuoteId(quoteId: BusinessId): Promise<Purchase | null>;
-  listBySubject(subject: SubjectReference, options?: { limit?: number; offset?: number }): Promise<Purchase[]>;
+  listBySubject(subject: SubjectReference, options?: CursorPagination): Promise<PaginatedResult<Purchase>>;
   updateStatus(id: BusinessId, status: Purchase["status"], completedAt?: string): Promise<Purchase>;
 }
 
@@ -99,9 +101,18 @@ export interface PlanRepository {
 
 export interface SubscriptionRepository {
   create(input: Omit<Subscription, "id">): Promise<Subscription>;
-  listBySubject(subject: SubjectReference): Promise<Subscription[]>;
+  findById(id: BusinessId): Promise<Subscription | null>;
+  listBySubject(subject: SubjectReference, options?: CursorPagination): Promise<PaginatedResult<Subscription>>;
   listActiveBySubject(subject: SubjectReference): Promise<Subscription[]>;
-  updateStatus(id: BusinessId, status: Subscription["status"], cancelledAt?: string): Promise<Subscription>;
+  listActiveExpired(now: string, limit?: number): Promise<Subscription[]>;
+  update(input: {
+    id: BusinessId;
+    status?: Subscription["status"];
+    startsAt?: string;
+    expiresAt?: string | null;
+    cancelAtPeriodEnd?: boolean;
+    cancelledAt?: string | null;
+  }): Promise<Subscription>;
 }
 
 export interface CouponRepository {

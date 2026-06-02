@@ -26,12 +26,14 @@ import type {
   BusinessId,
   BusinessOutboxEvent,
   Coupon,
+  CursorPagination,
   Currency,
   Entitlement,
   GiftCard,
   Grant,
   InventoryItemDefinition,
   InventoryItemInstance,
+  PaginatedResult,
   Plan,
   Price,
   Product,
@@ -291,11 +293,11 @@ export class PurchaseService {
     private readonly observability: FoundryObservability
   ) {}
 
-  list(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Purchase[]> {
+  list(subject: SubjectReference, options: CursorPagination = {}): Promise<PaginatedResult<Purchase>> {
     return this.repos.purchases.listBySubject(subject, options);
   }
 
-  quotes(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Quote[]> {
+  quotes(subject: SubjectReference, options: CursorPagination = {}): Promise<PaginatedResult<Quote>> {
     return this.repos.quotes.listBySubject(subject, options);
   }
 
@@ -658,7 +660,8 @@ export class SubscriptionService {
           planId,
           status: "active",
           startsAt,
-          expiresAt
+          expiresAt,
+          cancelAtPeriodEnd: false
         });
         await this.grants.apply(subject, plan.grants, { referenceType: "subscription", referenceId: subscription.id, ...options });
         await this.events.emit("subscription.created", { subscriptionId: subscription.id }, subject);
@@ -673,8 +676,96 @@ export class SubscriptionService {
     });
   }
 
-  list(subject: SubjectReference): Promise<Subscription[]> {
-    return this.repos.subscriptions.listBySubject(subject);
+  list(subject: SubjectReference, options: CursorPagination = {}): Promise<PaginatedResult<Subscription>> {
+    return this.repos.subscriptions.listBySubject(subject, options);
+  }
+
+  async renew(subject: SubjectReference, subscriptionId: BusinessId, options: { idempotencyKey?: string } & WalletResolutionContext = {}): Promise<Subscription> {
+    return this.repos.transactions.run(async () => {
+      const operation = async () => {
+        const subscription = await this.repos.subscriptions.findById(subscriptionId);
+        if (!subscription) throw new BusinessError("Subscription not found", "subscription_not_found");
+        assertSameSubject(subject, subscription.subject);
+        if (subscription.status !== "active") throw new BusinessError("Subscription is not active", "subscription_not_active");
+
+        const plan = await this.repos.plans.findById(subscription.planId);
+        if (!plan) throw new BusinessError("Plan not found", "plan_not_found");
+
+        const nowDate = new Date();
+        const base = subscription.expiresAt && subscription.expiresAt > nowDate.toISOString() ? new Date(subscription.expiresAt) : nowDate;
+        const expiresAt = plan.durationDays ? addDays(base, plan.durationDays).toISOString() : undefined;
+        const renewed = await this.repos.subscriptions.update({
+          id: subscription.id,
+          status: "active",
+          expiresAt: expiresAt ?? null,
+          cancelAtPeriodEnd: false,
+          cancelledAt: null
+        });
+
+        await this.grants.apply(subscription.subject, plan.grants, { referenceType: "subscription_renewal", referenceId: renewed.id, ...options });
+        await this.events.emit("subscription.renewed", { subscriptionId: renewed.id, planId: plan.id, expiresAt: renewed.expiresAt }, subscription.subject);
+        this.observability.metrics.increment("foundry.business.subscription.renewed", 1, { planId: plan.id });
+        return renewed;
+      };
+
+      if (options.idempotencyKey) {
+        return this.runIdempotent(`subscription.renew:${subscriptionId}`, options.idempotencyKey, operation);
+      }
+      return operation();
+    });
+  }
+
+  async cancelAtPeriodEnd(subject: SubjectReference, subscriptionId: BusinessId): Promise<Subscription> {
+    return this.repos.transactions.run(async () => {
+      const subscription = await this.repos.subscriptions.findById(subscriptionId);
+      if (!subscription) throw new BusinessError("Subscription not found", "subscription_not_found");
+      assertSameSubject(subject, subscription.subject);
+      if (subscription.status !== "active") throw new BusinessError("Subscription is not active", "subscription_not_active");
+      if (!subscription.expiresAt) throw new BusinessError("Subscription has no period end", "subscription_has_no_period_end");
+
+      const updated = await this.repos.subscriptions.update({
+        id: subscription.id,
+        cancelAtPeriodEnd: true,
+        cancelledAt: new Date().toISOString()
+      });
+      await this.events.emit("subscription.cancel_at_period_end", { subscriptionId: updated.id, expiresAt: updated.expiresAt }, subscription.subject);
+      return updated;
+    });
+  }
+
+  async cancelNow(subject: SubjectReference, subscriptionId: BusinessId): Promise<Subscription> {
+    return this.repos.transactions.run(async () => {
+      const subscription = await this.repos.subscriptions.findById(subscriptionId);
+      if (!subscription) throw new BusinessError("Subscription not found", "subscription_not_found");
+      assertSameSubject(subject, subscription.subject);
+      if (subscription.status !== "active") throw new BusinessError("Subscription is not active", "subscription_not_active");
+      const cancelled = await this.repos.subscriptions.update({
+        id: subscription.id,
+        status: "cancelled",
+        cancelAtPeriodEnd: false,
+        cancelledAt: new Date().toISOString()
+      });
+      await this.events.emit("subscription.cancelled", { subscriptionId: cancelled.id }, subscription.subject);
+      return cancelled;
+    });
+  }
+
+  async expireDue(options: { now?: Date; limit?: number } = {}): Promise<number> {
+    return this.repos.transactions.run(async () => {
+      const expired = await this.repos.subscriptions.listActiveExpired((options.now ?? new Date()).toISOString(), options.limit);
+      for (const subscription of expired) {
+        const updated = await this.repos.subscriptions.update({
+          id: subscription.id,
+          status: "expired",
+          cancelAtPeriodEnd: false
+        });
+        await this.events.emit("subscription.expired", { subscriptionId: updated.id, planId: updated.planId }, updated.subject);
+      }
+      if (expired.length > 0) {
+        this.observability.metrics.increment("foundry.business.subscription.expired", expired.length);
+      }
+      return expired.length;
+    });
   }
 
   private async runIdempotent<T>(scope: string, key: string, work: () => Promise<T>): Promise<T> {
@@ -939,6 +1030,12 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
 
 function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+function assertSameSubject(expected: SubjectReference, actual: SubjectReference): void {
+  if (expected.type !== actual.type || expected.id !== actual.id) {
+    throw new BusinessError("Subscription does not belong to subject", "subscription_subject_mismatch");
+  }
 }
 
 async function assertBusinessPolicies(input: {

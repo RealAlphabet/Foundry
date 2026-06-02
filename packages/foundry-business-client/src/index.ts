@@ -5,6 +5,7 @@ import type {
   BusinessGrantDestinationRequest,
   BusinessEntitlement,
   BusinessInventoryItem,
+  BusinessPaginatedResult,
   BusinessPaginationRequest,
   BusinessPlan,
   BusinessPrice,
@@ -90,16 +91,16 @@ export class FoundryBusinessClient {
   };
 
   purchases = {
-    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessPurchase[]> => {
-      const response = await this.http.request<{ purchases: BusinessPurchase[] }>(withQuery("/business/purchases", options));
-      return response.purchases;
+    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessPaginatedResult<BusinessPurchase>> => {
+      const response = await this.http.request<{ purchases: BusinessPurchase[]; nextCursor?: string }>(withQuery("/business/purchases", options));
+      return { items: response.purchases, nextCursor: response.nextCursor };
     }
   };
 
   quotes = {
-    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessQuote[]> => {
-      const response = await this.http.request<{ quotes: BusinessQuote[] }>(withQuery("/business/quotes", options));
-      return response.quotes;
+    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessPaginatedResult<BusinessQuote>> => {
+      const response = await this.http.request<{ quotes: BusinessQuote[]; nextCursor?: string }>(withQuery("/business/quotes", options));
+      return { items: response.quotes, nextCursor: response.nextCursor };
     }
   };
 
@@ -111,14 +112,33 @@ export class FoundryBusinessClient {
   };
 
   subscriptions = {
-    list: async (): Promise<BusinessSubscription[]> => {
-      const response = await this.http.request<{ subscriptions: BusinessSubscription[] }>("/business/subscriptions");
-      return response.subscriptions;
+    list: async (options: BusinessPaginationRequest = {}): Promise<BusinessPaginatedResult<BusinessSubscription>> => {
+      const response = await this.http.request<{ subscriptions: BusinessSubscription[]; nextCursor?: string }>(withQuery("/business/subscriptions", options));
+      return { items: response.subscriptions, nextCursor: response.nextCursor };
     },
     create: async (planId: string, options: BusinessGrantDestinationRequest = {}): Promise<BusinessSubscription> => {
       const response = await this.http.request<{ subscription: BusinessSubscription }>("/business/subscriptions", {
         method: "POST",
         body: JSON.stringify({ planId, idempotencyKey: options.idempotencyKey, walletsByCurrencyId: options.walletsByCurrencyId })
+      });
+      return response.subscription;
+    },
+    renew: async (subscriptionId: string, options: BusinessGrantDestinationRequest = {}): Promise<BusinessSubscription> => {
+      const response = await this.http.request<{ subscription: BusinessSubscription }>(`/business/subscriptions/${subscriptionId}/renew`, {
+        method: "POST",
+        body: JSON.stringify({ idempotencyKey: options.idempotencyKey, walletsByCurrencyId: options.walletsByCurrencyId })
+      });
+      return response.subscription;
+    },
+    cancelAtPeriodEnd: async (subscriptionId: string): Promise<BusinessSubscription> => {
+      const response = await this.http.request<{ subscription: BusinessSubscription }>(`/business/subscriptions/${subscriptionId}/cancel-at-period-end`, {
+        method: "POST"
+      });
+      return response.subscription;
+    },
+    cancelNow: async (subscriptionId: string): Promise<BusinessSubscription> => {
+      const response = await this.http.request<{ subscription: BusinessSubscription }>(`/business/subscriptions/${subscriptionId}/cancel`, {
+        method: "POST"
       });
       return response.subscription;
     }
@@ -150,7 +170,7 @@ export function createBusinessClient(options: FoundryBusinessClientOptions): Fou
 function withQuery(path: string, query: BusinessPaginationRequest): string {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set("limit", String(query.limit));
-  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  if (query.cursor !== undefined) params.set("cursor", query.cursor);
   const rendered = params.toString();
   return rendered ? `${path}?${rendered}` : path;
 }

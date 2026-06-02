@@ -90,11 +90,13 @@ foundry.app.get("/example/catalog", (_req, res) => {
 
 foundry.app.get("/example/state", async (_req, res, next) => {
   try {
+    const purchases = await business.services.purchases.list(subject);
+    const quotes = await business.services.purchases.quotes(subject);
     res.json({
       balances: await business.services.wallets.balancesByOwner(subject),
       entitlements: await business.services.entitlements.list(subject),
-      purchases: await business.services.purchases.list(subject),
-      quotes: await business.services.purchases.quotes(subject)
+      purchases,
+      quotes
     });
   } catch (error) {
     next(error);

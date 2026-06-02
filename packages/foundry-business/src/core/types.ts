@@ -10,6 +10,16 @@ export interface AmountPolicy {
   maxDigits: number;
 }
 
+export interface CursorPagination {
+  limit?: number;
+  cursor?: string;
+}
+
+export interface PaginatedResult<TItem> {
+  items: TItem[];
+  nextCursor?: string;
+}
+
 export interface Currency {
   id: BusinessId;
   code: string;
@@ -195,6 +205,7 @@ export interface Subscription {
   status: SubscriptionStatus;
   startsAt: ISODateString;
   expiresAt?: ISODateString;
+  cancelAtPeriodEnd: boolean;
   cancelledAt?: ISODateString;
 }
 

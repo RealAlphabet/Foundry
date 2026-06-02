@@ -420,6 +420,9 @@ Foundry Business dispose maintenant de :
 - acquisition options pour acheter un produit via wallet interne ou quote externe ;
 - settlement idempotent des purchases apres confirmation provider ;
 - expiration des quotes ouvertes ;
+- lifecycle subscriptions : renew, cancel now, cancel at period end, expire ;
+- pagination cursor-based sur subscriptions, purchases et quotes ;
+- repository contract tests reutilisables pour preparer PostgreSQL/MongoDB ;
 - coupons et gift cards ;
 - un moteur de grants partage ;
 - des policies metier configurables par product, plan, coupon et gift card ;
@@ -840,17 +843,17 @@ Foundry Business doit fournir les services et repositories.
 
 Foundry Admin pourra fournir les ecrans et routes admin.
 
-### 9. Subscriptions lifecycle - priorite moyenne
+### 9. Subscriptions lifecycle - implemente MVP
 
-Ajouter :
+Ajoute :
 
 - renouvellement ;
 - expiration ;
 - annulation immediate ;
 - annulation en fin de periode ;
-- events `subscription.renewed`, `subscription.expired`, `subscription.cancelled` ;
-- policies de renouvellement ;
-- hooks pour adaptateurs de paiement futurs.
+- events `subscription.renewed`, `subscription.expired`, `subscription.cancelled`, `subscription.cancel_at_period_end` ;
+- idempotence sur renewal ;
+- worker/service `expireDue`.
 
 Les providers de paiement ne doivent jamais modifier directement les entitlements.
 
@@ -900,16 +903,44 @@ et un helper :
 business.idempotency.run(key, async () => ...)
 ```
 
-### 12. SDK client - priorite moyenne
+### 12. SDK client - MVP enrichi
 
-Completer :
+Ajoute :
 
-- pagination ;
+- pagination cursor-based sur subscriptions, purchases et quotes ;
+- lifecycle subscriptions : create, renew, cancel now, cancel at period end ;
+
+Reste a completer :
+
 - filtres ;
 - erreurs typees ;
 - helpers amount ;
 - business policies lisibles ;
 - clients admin separes des clients user.
+
+### 12bis. Repository contract tests - implemente SQLite
+
+Ajoute :
+
+```txt
+tests/contracts/business-repository-contracts.ts
+```
+
+SQLite applique ce contrat via :
+
+```txt
+tests/foundry-business-sqlite-contract.test.ts
+```
+
+Ces tests verifient :
+
+- rollback transactionnel ;
+- idempotence ledger ;
+- prevention des balances negatives ;
+- pagination cursor scoped by subject ;
+- lifecycle subscriptions persiste.
+
+Les futurs adapters PostgreSQL/MongoDB devront passer le meme contrat.
 
 ### 13. Settlement et payment adapters - settlement implemente, adapters a venir
 

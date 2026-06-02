@@ -69,16 +69,20 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
 
   router.get("/purchases", auth, async (req, res, next) => {
     try {
+      const page = await services.purchases.list(userSubject(req.user!.id), paginationFromQuery(req.query));
       res.json({
-        purchases: await services.purchases.list(userSubject(req.user!.id), paginationFromQuery(req.query))
+        purchases: page.items,
+        nextCursor: page.nextCursor
       });
     } catch (error) { next(error); }
   });
 
   router.get("/quotes", auth, async (req, res, next) => {
     try {
+      const page = await services.purchases.quotes(userSubject(req.user!.id), paginationFromQuery(req.query));
       res.json({
-        quotes: await services.purchases.quotes(userSubject(req.user!.id), paginationFromQuery(req.query))
+        quotes: page.items,
+        nextCursor: page.nextCursor
       });
     } catch (error) { next(error); }
   });
@@ -88,7 +92,10 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
   });
 
   router.get("/subscriptions", auth, async (req, res, next) => {
-    try { res.json({ subscriptions: await services.subscriptions.list(userSubject(req.user!.id)) }); } catch (error) { next(error); }
+    try {
+      const page = await services.subscriptions.list(userSubject(req.user!.id), paginationFromQuery(req.query));
+      res.json({ subscriptions: page.items, nextCursor: page.nextCursor });
+    } catch (error) { next(error); }
   });
 
   router.post("/subscriptions", auth, async (req, res, next) => {
@@ -99,6 +106,29 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
           walletsByCurrencyId: optionalWalletMap(req.body.walletsByCurrencyId)
         })
       });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/subscriptions/:id/renew", auth, async (req, res, next) => {
+    try {
+      res.json({
+        subscription: await services.subscriptions.renew(userSubject(req.user!.id), routeParam(req.params.id), {
+          idempotencyKey: optionalString(req.body.idempotencyKey),
+          walletsByCurrencyId: optionalWalletMap(req.body.walletsByCurrencyId)
+        })
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/subscriptions/:id/cancel-at-period-end", auth, async (req, res, next) => {
+    try {
+      res.json({ subscription: await services.subscriptions.cancelAtPeriodEnd(userSubject(req.user!.id), routeParam(req.params.id)) });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/subscriptions/:id/cancel", auth, async (req, res, next) => {
+    try {
+      res.json({ subscription: await services.subscriptions.cancelNow(userSubject(req.user!.id), routeParam(req.params.id)) });
     } catch (error) { next(error); }
   });
 
@@ -151,10 +181,10 @@ function optionalWalletMap(value: unknown): Record<string, string> | undefined {
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-function paginationFromQuery(query: Record<string, unknown>): { limit?: number; offset?: number } {
+function paginationFromQuery(query: Record<string, unknown>): { limit?: number; cursor?: string } {
   return {
     limit: optionalInteger(query.limit),
-    offset: optionalInteger(query.offset)
+    cursor: optionalString(query.cursor)
   };
 }
 

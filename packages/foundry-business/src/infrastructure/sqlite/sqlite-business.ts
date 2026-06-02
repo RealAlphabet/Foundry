@@ -21,6 +21,7 @@ import type {
   InventoryItemInstance,
   LedgerEntry,
   LedgerTransaction,
+  PaginatedResult,
   Plan,
   Price,
   Product,
@@ -206,6 +207,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
         status TEXT NOT NULL,
         starts_at TEXT NOT NULL,
         expires_at TEXT,
+        cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
         cancelled_at TEXT
       );
 
@@ -277,6 +279,7 @@ export class SQLiteBusinessPersistence implements BusinessRepositories {
     this.ensureColumn("business_plans", "group_key", "TEXT");
     this.ensureColumn("business_plans", "policies_json", "TEXT");
     this.ensureColumn("business_subscriptions", "subject_type", "TEXT NOT NULL DEFAULT 'user'");
+    this.ensureColumn("business_subscriptions", "cancel_at_period_end", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("business_coupons", "policies_json", "TEXT");
     this.ensureColumn("business_coupon_redemptions", "subject_type", "TEXT NOT NULL DEFAULT 'user'");
     this.ensureColumn("business_gift_cards", "policies_json", "TEXT");
@@ -551,13 +554,24 @@ class SQLiteQuoteRepository {
     const row = this.p.db.prepare("SELECT * FROM business_quotes WHERE id = ?").get(id);
     return row ? mapQuote(row as Row) : null;
   }
-  async listBySubject(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Quote[]> {
-    return (this.p.db.prepare(`
+  async listBySubject(subject: SubjectReference, options: { limit?: number; cursor?: string } = {}): Promise<PaginatedResult<Quote>> {
+    const cursor = decodeCursor(options.cursor);
+    const limit = normalizeLimit(options.limit);
+    const rows = cursor
+      ? this.p.db.prepare(`
+          SELECT * FROM business_quotes
+          WHERE subject_type = ? AND subject_id = ?
+            AND (created_at < ? OR (created_at = ? AND id < ?))
+          ORDER BY created_at DESC, id DESC
+          LIMIT ?
+        `).all(subject.type, subject.id, cursor.value, cursor.value, cursor.id, limit + 1)
+      : this.p.db.prepare(`
       SELECT * FROM business_quotes
       WHERE subject_type = ? AND subject_id = ?
-      ORDER BY created_at DESC
-      LIMIT ? OFFSET ?
-    `).all(subject.type, subject.id, normalizeLimit(options.limit), normalizeOffset(options.offset)) as Row[]).map(mapQuote);
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `).all(subject.type, subject.id, limit + 1);
+    return pageFromRows(rows as Row[], limit, mapQuote, (quote) => encodeCursor(quote.createdAt, quote.id));
   }
   async listOpenExpired(expiresBefore: string, limit = 100): Promise<Quote[]> {
     return (this.p.db.prepare(`
@@ -601,13 +615,24 @@ class SQLitePurchaseRepository {
     const row = this.p.db.prepare("SELECT * FROM business_purchases WHERE quote_id = ?").get(quoteId);
     return row ? mapPurchase(row as Row) : null;
   }
-  async listBySubject(subject: SubjectReference, options: { limit?: number; offset?: number } = {}): Promise<Purchase[]> {
-    return (this.p.db.prepare(`
+  async listBySubject(subject: SubjectReference, options: { limit?: number; cursor?: string } = {}): Promise<PaginatedResult<Purchase>> {
+    const cursor = decodeCursor(options.cursor);
+    const limit = normalizeLimit(options.limit);
+    const rows = cursor
+      ? this.p.db.prepare(`
+          SELECT * FROM business_purchases
+          WHERE subject_type = ? AND subject_id = ?
+            AND (created_at < ? OR (created_at = ? AND id < ?))
+          ORDER BY created_at DESC, id DESC
+          LIMIT ?
+        `).all(subject.type, subject.id, cursor.value, cursor.value, cursor.id, limit + 1)
+      : this.p.db.prepare(`
       SELECT * FROM business_purchases
       WHERE subject_type = ? AND subject_id = ?
-      ORDER BY created_at DESC
-      LIMIT ? OFFSET ?
-    `).all(subject.type, subject.id, normalizeLimit(options.limit), normalizeOffset(options.offset)) as Row[]).map(mapPurchase);
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `).all(subject.type, subject.id, limit + 1);
+    return pageFromRows(rows as Row[], limit, mapPurchase, (purchase) => encodeCursor(purchase.createdAt, purchase.id));
   }
   async updateStatus(id: BusinessId, status: Purchase["status"], completedAt?: string): Promise<Purchase> {
     this.p.db.prepare("UPDATE business_purchases SET status = ?, completed_at = ? WHERE id = ?").run(status, completedAt ?? null, id);
@@ -650,8 +675,8 @@ class SQLiteSubscriptionRepository {
   async create(input: Omit<Subscription, "id">): Promise<Subscription> {
     const subscription = { id: randomUUID(), ...input };
     this.p.db.prepare(`
-      INSERT INTO business_subscriptions (id, subject_type, subject_id, plan_id, status, starts_at, expires_at, cancelled_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO business_subscriptions (id, subject_type, subject_id, plan_id, status, starts_at, expires_at, cancel_at_period_end, cancelled_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       subscription.id,
       subscription.subject.type,
@@ -660,16 +685,33 @@ class SQLiteSubscriptionRepository {
       subscription.status,
       subscription.startsAt,
       subscription.expiresAt ?? null,
+      subscription.cancelAtPeriodEnd ? 1 : 0,
       subscription.cancelledAt ?? null
     );
     return subscription;
   }
-  async listBySubject(subject: SubjectReference): Promise<Subscription[]> {
-    return (this.p.db.prepare(`
-      SELECT * FROM business_subscriptions
-      WHERE subject_type = ? AND subject_id = ?
-      ORDER BY starts_at DESC
-    `).all(subject.type, subject.id) as Row[]).map(mapSubscription);
+  async findById(id: BusinessId): Promise<Subscription | null> {
+    const row = this.p.db.prepare("SELECT * FROM business_subscriptions WHERE id = ?").get(id);
+    return row ? mapSubscription(row as Row) : null;
+  }
+  async listBySubject(subject: SubjectReference, options: { limit?: number; cursor?: string } = {}): Promise<PaginatedResult<Subscription>> {
+    const cursor = decodeCursor(options.cursor);
+    const limit = normalizeLimit(options.limit);
+    const rows = cursor
+      ? this.p.db.prepare(`
+          SELECT * FROM business_subscriptions
+          WHERE subject_type = ? AND subject_id = ?
+            AND (starts_at < ? OR (starts_at = ? AND id < ?))
+          ORDER BY starts_at DESC, id DESC
+          LIMIT ?
+        `).all(subject.type, subject.id, cursor.value, cursor.value, cursor.id, limit + 1)
+      : this.p.db.prepare(`
+          SELECT * FROM business_subscriptions
+          WHERE subject_type = ? AND subject_id = ?
+          ORDER BY starts_at DESC, id DESC
+          LIMIT ?
+        `).all(subject.type, subject.id, limit + 1);
+    return pageFromRows(rows as Row[], limit, mapSubscription, (subscription) => encodeCursor(subscription.startsAt, subscription.id));
   }
   async listActiveBySubject(subject: SubjectReference): Promise<Subscription[]> {
     return (this.p.db.prepare(`
@@ -678,9 +720,40 @@ class SQLiteSubscriptionRepository {
       ORDER BY starts_at DESC
     `).all(subject.type, subject.id) as Row[]).map(mapSubscription);
   }
-  async updateStatus(id: BusinessId, status: Subscription["status"], cancelledAt?: string): Promise<Subscription> {
-    this.p.db.prepare("UPDATE business_subscriptions SET status = ?, cancelled_at = ? WHERE id = ?").run(status, cancelledAt ?? null, id);
-    return mapSubscription(this.p.db.prepare("SELECT * FROM business_subscriptions WHERE id = ?").get(id) as Row);
+  async listActiveExpired(expiresBefore: string, limit = 100): Promise<Subscription[]> {
+    return (this.p.db.prepare(`
+      SELECT * FROM business_subscriptions
+      WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?
+      ORDER BY expires_at
+      LIMIT ?
+    `).all(expiresBefore, normalizeLimit(limit)) as Row[]).map(mapSubscription);
+  }
+  async update(input: {
+    id: BusinessId;
+    status?: Subscription["status"];
+    startsAt?: string;
+    expiresAt?: string | null;
+    cancelAtPeriodEnd?: boolean;
+    cancelledAt?: string | null;
+  }): Promise<Subscription> {
+    const current = await this.findById(input.id);
+    if (!current) throw new Error("subscription_not_found");
+    const cancelAtPeriodEnd = input.cancelAtPeriodEnd ?? current.cancelAtPeriodEnd;
+    const expiresAt = input.expiresAt === undefined ? current.expiresAt ?? null : input.expiresAt;
+    const cancelledAt = input.cancelledAt === undefined ? current.cancelledAt ?? null : input.cancelledAt;
+    this.p.db.prepare(`
+      UPDATE business_subscriptions
+      SET status = ?, starts_at = ?, expires_at = ?, cancel_at_period_end = ?, cancelled_at = ?
+      WHERE id = ?
+    `).run(
+      input.status ?? current.status,
+      input.startsAt ?? current.startsAt,
+      expiresAt,
+      cancelAtPeriodEnd ? 1 : 0,
+      cancelledAt,
+      input.id
+    );
+    return mapSubscription(this.p.db.prepare("SELECT * FROM business_subscriptions WHERE id = ?").get(input.id) as Row);
   }
 }
 
@@ -858,9 +931,28 @@ const normalizeLimit = (limit: number | undefined): number => {
   if (!Number.isInteger(limit) || limit === undefined || limit < 1) return 100;
   return Math.min(limit, 500);
 };
-const normalizeOffset = (offset: number | undefined): number => {
-  if (!Number.isInteger(offset) || offset === undefined || offset < 0) return 0;
-  return offset;
+const encodeCursor = (value: string, id: string): string => Buffer.from(JSON.stringify({ value, id })).toString("base64url");
+const decodeCursor = (cursor: string | undefined): { value: string; id: string } | undefined => {
+  if (!cursor) return undefined;
+  try {
+    const decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { value?: unknown; id?: unknown };
+    if (typeof decoded.value !== "string" || typeof decoded.id !== "string") return undefined;
+    return { value: decoded.value, id: decoded.id };
+  } catch {
+    return undefined;
+  }
+};
+const pageFromRows = <TItem>(
+  rows: Row[],
+  limit: number,
+  map: (row: Row) => TItem,
+  cursorFor: (item: TItem) => string
+): PaginatedResult<TItem> => {
+  const mapped = rows.slice(0, limit).map(map);
+  return {
+    items: mapped,
+    nextCursor: rows.length > limit && mapped.length > 0 ? cursorFor(mapped[mapped.length - 1]!) : undefined
+  };
 };
 const parseGrants = (row: Row): Grant[] => JSON.parse(row.grants_json);
 const parseAcquisitionOptions = (row: Row): AcquisitionOption[] | undefined => row.acquisition_options_json ? JSON.parse(row.acquisition_options_json) : undefined;
@@ -883,7 +975,7 @@ const mapPrice = (row: Row): Price => ({ id: row.id, key: row.key, currencyCode:
 const mapQuote = (row: Row): Quote => ({ id: row.id, subject: subjectFromRow(row, "subject"), productId: row.product_id, optionKey: row.option_key, requirements: parseAcquisitionRequirements(row), amounts: parseQuoteAmounts(row), status: row.status, expiresAt: row.expires_at, createdAt: row.created_at });
 const mapPurchase = (row: Row): Purchase => ({ id: row.id, subject: subjectFromRow(row, "subject"), productId: row.product_id, optionKey: row.option_key, quoteId: row.quote_id ?? undefined, status: row.status, createdAt: row.created_at, completedAt: row.completed_at ?? undefined });
 const mapPlan = (row: Row): Plan => ({ id: row.id, key: row.key, groupKey: row.group_key ?? undefined, displayName: row.display_name, priceCurrencyId: row.price_currency_id ?? undefined, priceAmount: row.price_amount ?? undefined, durationDays: row.duration_days ?? undefined, grants: parseGrants(row), policies: parsePolicySet(row), createdAt: row.created_at });
-const mapSubscription = (row: Row): Subscription => ({ id: row.id, subject: subjectFromRow(row, "subject"), planId: row.plan_id, status: row.status, startsAt: row.starts_at, expiresAt: row.expires_at ?? undefined, cancelledAt: row.cancelled_at ?? undefined });
+const mapSubscription = (row: Row): Subscription => ({ id: row.id, subject: subjectFromRow(row, "subject"), planId: row.plan_id, status: row.status, startsAt: row.starts_at, expiresAt: row.expires_at ?? undefined, cancelAtPeriodEnd: Boolean(row.cancel_at_period_end), cancelledAt: row.cancelled_at ?? undefined });
 const mapCoupon = (row: Row): Coupon => ({ id: row.id, code: row.code, effects: JSON.parse(row.effects_json), maxRedemptions: row.max_redemptions ?? undefined, redeemedCount: row.redeemed_count, expiresAt: row.expires_at ?? undefined, policies: parsePolicySet(row), createdAt: row.created_at, disabledAt: row.disabled_at ?? undefined });
 const mapGiftCard = (row: Row): GiftCard => ({ id: row.id, code: row.code, couponId: row.coupon_id, prepaidValue: row.prepaid_value ?? undefined, policies: parsePolicySet(row), createdAt: row.created_at, redeemedAt: row.redeemed_at ?? undefined });
 const mapIdempotency = (row: Row): IdempotencyRecord => ({ scope: row.scope, key: row.key, status: row.status, responseJson: row.response_json ?? undefined, createdAt: row.created_at, completedAt: row.completed_at ?? undefined });

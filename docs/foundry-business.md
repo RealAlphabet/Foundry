@@ -434,6 +434,129 @@ Le grant engine applique des avantages.
 
 Il ne decide pas si une action est autorisee : ce role appartient aux policies.
 
+## Subscriptions lifecycle
+
+Une subscription active un plan.
+
+Le lifecycle MVP production couvre maintenant :
+
+- creation ;
+- renewal ;
+- annulation immediate ;
+- annulation en fin de periode ;
+- expiration par worker.
+
+Créer une subscription :
+
+```ts
+const subscription = await business.services.subscriptions.create(subject, plan.id, {
+  idempotencyKey: "subscribe:user:plan"
+});
+```
+
+Renouveler :
+
+```ts
+await business.services.subscriptions.renew(subject, subscription.id, {
+  idempotencyKey: "provider:event:renewal-1"
+});
+```
+
+Le renouvellement :
+
+- exige une subscription active ;
+- etend `expiresAt` depuis la fin de periode actuelle si elle est future ;
+- repart de maintenant si la periode est deja depassee ;
+- remet `cancelAtPeriodEnd` a `false` ;
+- applique les grants du plan ;
+- emet `subscription.renewed`.
+
+Annuler en fin de periode :
+
+```ts
+await business.services.subscriptions.cancelAtPeriodEnd(subject, subscription.id);
+```
+
+La subscription reste `active` jusqu'a `expiresAt`.
+
+Annuler immediatement :
+
+```ts
+await business.services.subscriptions.cancelNow(subject, subscription.id);
+```
+
+Expirer les subscriptions dues :
+
+```ts
+await business.services.subscriptions.expireDue({ limit: 100 });
+```
+
+Cela passe les subscriptions actives expirees en `expired` et emet `subscription.expired`.
+
+Les routes utilisateur verifient que la subscription appartient au subject courant derive de `req.user.id`.
+
+## Pagination cursor-based
+
+Les listes potentiellement volumineuses utilisent une pagination cursor-based :
+
+- purchases ;
+- quotes ;
+- subscriptions.
+
+Exemple service :
+
+```ts
+const firstPage = await business.services.purchases.list(subject, {
+  limit: 20
+});
+
+const nextPage = firstPage.nextCursor
+  ? await business.services.purchases.list(subject, {
+      limit: 20,
+      cursor: firstPage.nextCursor
+    })
+  : undefined;
+```
+
+Le resultat est :
+
+```ts
+{
+  items: [...],
+  nextCursor: "..."
+}
+```
+
+Le cursor est opaque.
+
+Le client ne doit pas le parser.
+
+## Repository contract tests
+
+Les contrats repository sont testes independamment de SQLite.
+
+Le fichier reutilisable est :
+
+```txt
+tests/contracts/business-repository-contracts.ts
+```
+
+SQLite applique ce contrat via :
+
+```txt
+tests/foundry-business-sqlite-contract.test.ts
+```
+
+Ces tests servent de base pour PostgreSQL ou MongoDB.
+
+Ils verifient notamment :
+
+- rollback transactionnel multi-repositories ;
+- ledger idempotent ;
+- prevention des balances negatives ;
+- pagination cursor subject-scoped ;
+- persistance du lifecycle subscription.
+
 ## Coupon effects
 
 Les coupons utilisent un `CouponEffectProcessorRegistry`.
@@ -636,6 +759,9 @@ GET  /business/quotes
 GET  /business/plans
 GET  /business/subscriptions
 POST /business/subscriptions
+POST /business/subscriptions/:id/renew
+POST /business/subscriptions/:id/cancel-at-period-end
+POST /business/subscriptions/:id/cancel
 POST /business/coupons/:code/redeem
 POST /business/gift-cards/:code/redeem
 ```
@@ -671,4 +797,8 @@ await business.subscriptions.create("plan-id", {
     [creditsCurrencyId]: creditsWalletId
   }
 });
+await business.subscriptions.renew("subscription-id", {
+  idempotencyKey: "provider:event:renewal"
+});
+await business.subscriptions.cancelAtPeriodEnd("subscription-id");
 ```

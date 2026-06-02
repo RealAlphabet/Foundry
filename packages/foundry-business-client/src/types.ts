@@ -3,7 +3,7 @@ export interface BusinessBalance { walletId: string; currencyId: string; amount:
 export interface BusinessWallet { id: string; owner: BusinessSubjectReference; createdAt: string }
 export interface BusinessInventoryItem { id: string; definitionId: string; owner: BusinessSubjectReference; quantity: number; metadata: Record<string, unknown>; createdAt: string }
 export interface BusinessEntitlement { id: string; key: string; subject: BusinessSubjectReference; expiresAt?: string; createdAt: string }
-export interface BusinessSubscription { id: string; subject: BusinessSubjectReference; planId: string; status: string; startsAt: string; expiresAt?: string; cancelledAt?: string }
+export interface BusinessSubscription { id: string; subject: BusinessSubjectReference; planId: string; status: string; startsAt: string; expiresAt?: string; cancelAtPeriodEnd: boolean; cancelledAt?: string }
 export interface BusinessCurrency { id: string; code: string; displayName: string; decimals: number; transferable: boolean; createdAt: string }
 export type BusinessPolicySetMode = "all" | "any";
 export type BusinessPolicyRefMode = "required" | "advisory";
@@ -48,7 +48,8 @@ export type BusinessProductPurchaseResult =
 export interface BusinessPlan { id: string; key: string; groupKey?: string; displayName: string; grants: unknown[]; policies?: BusinessPolicySet; createdAt: string }
 export interface BusinessIdempotentRequest { idempotencyKey?: string }
 export interface BusinessGrantDestinationRequest extends BusinessIdempotentRequest { walletsByCurrencyId?: Record<string, string> }
-export interface BusinessPaginationRequest { limit?: number; offset?: number }
+export interface BusinessPaginationRequest { limit?: number; cursor?: string }
+export interface BusinessPaginatedResult<TItem> { items: TItem[]; nextCursor?: string }
 export interface BusinessProductPurchaseRequest extends BusinessIdempotentRequest {
   optionKey: string;
   walletsByCurrencyId?: Record<string, string>;

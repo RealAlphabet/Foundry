@@ -296,8 +296,8 @@ test("payment settlement completes purchase and applies grants idempotently", as
   assert.equal(first.purchase.status, "completed");
   assert.equal(second.purchase.id, first.purchase.id);
   assert.equal((await services.entitlements.list(user())).length, 1);
-  assert.equal((await services.purchases.list(user())).length, 1);
-  assert.equal((await services.purchases.quotes(user()))[0]?.status, "completed");
+  assert.equal((await services.purchases.list(user())).items.length, 1);
+  assert.equal((await services.purchases.quotes(user())).items[0]?.status, "completed");
   const events = await business.outbox.listPending();
   assert.ok(events.some((event) => event.type === "purchase.completed"));
   assert.ok(events.some((event) => event.type === "quote.completed"));
@@ -328,10 +328,10 @@ test("expired payment quote cannot be settled and can be expired by worker", asy
   assert.equal(result.status, "payment_required");
 
   await assert.rejects(() => services.purchases.settlePayment(result.quote.id, { idempotencyKey: "provider:late" }), { code: "quote_expired" });
-  assert.equal((await services.purchases.quotes(user()))[0]?.status, "open");
+  assert.equal((await services.purchases.quotes(user())).items[0]?.status, "open");
   assert.equal(await services.purchases.expireOpenQuotes(), 1);
-  assert.equal((await services.purchases.quotes(user()))[0]?.status, "expired");
-  assert.equal((await services.purchases.list(user()))[0]?.status, "cancelled");
+  assert.equal((await services.purchases.quotes(user())).items[0]?.status, "expired");
+  assert.equal((await services.purchases.list(user())).items[0]?.status, "cancelled");
   assert.ok((await business.outbox.listPending()).some((event) => event.type === "purchase.failed"));
   assert.equal((await services.entitlements.list(user())).length, 0);
   core.close();
@@ -568,6 +568,77 @@ test("standard plan group policy blocks duplicate active subscriptions", async (
 
   await services.subscriptions.create(user(), first.id);
   await assert.rejects(() => services.subscriptions.create(user(), second.id), { code: "plan_group_active_subscription_exists" });
+  core.close();
+});
+
+test("subscription renewal extends period and is idempotent", async () => {
+  const { core, services } = setup();
+  const plan = await services.subscriptions.createPlan({
+    key: "renewable-monthly",
+    groupKey: "renewable",
+    displayName: "Renewable Monthly",
+    durationDays: 30,
+    grants: [{ type: "entitlement", key: "RenewablePremium", durationDays: 30 }]
+  });
+  const subscription = await services.subscriptions.create(user(), plan.id);
+  const cancelled = await services.subscriptions.cancelAtPeriodEnd(user(), subscription.id);
+  assert.equal(cancelled.cancelAtPeriodEnd, true);
+
+  const renewed = await services.subscriptions.renew(user(), subscription.id, { idempotencyKey: "renew-once" });
+  const renewedAgain = await services.subscriptions.renew(user(), subscription.id, { idempotencyKey: "renew-once" });
+
+  assert.equal(renewed.id, renewedAgain.id);
+  assert.equal(renewed.cancelAtPeriodEnd, false);
+  assert.equal(renewed.cancelledAt, undefined);
+  assert.ok(renewed.expiresAt && subscription.expiresAt && renewed.expiresAt > subscription.expiresAt);
+  assert.equal((await services.entitlements.list(user())).length, 2);
+  core.close();
+});
+
+test("subscription cancel at period end remains active until expiration worker", async () => {
+  const { core, business, services } = setup();
+  const plan = await services.subscriptions.createPlan({
+    key: "period-end",
+    displayName: "Period End",
+    durationDays: 1,
+    grants: []
+  });
+  const subscription = await services.subscriptions.create(user(), plan.id);
+
+  const cancelScheduled = await services.subscriptions.cancelAtPeriodEnd(user(), subscription.id);
+  assert.equal(cancelScheduled.status, "active");
+  assert.equal(cancelScheduled.cancelAtPeriodEnd, true);
+
+  await business.subscriptions.update({
+    id: subscription.id,
+    expiresAt: new Date(Date.now() - 1000).toISOString()
+  });
+  assert.equal(await services.subscriptions.expireDue(), 1);
+  const page = await services.subscriptions.list(user());
+  assert.equal(page.items[0]?.status, "expired");
+  assert.equal(page.items[0]?.cancelAtPeriodEnd, false);
+  core.close();
+});
+
+test("subscription lists use stable cursor pagination", async () => {
+  const { core, services } = setup();
+  const plans = await Promise.all([
+    services.subscriptions.createPlan({ key: "cursor-a", displayName: "Cursor A", grants: [] }),
+    services.subscriptions.createPlan({ key: "cursor-b", displayName: "Cursor B", grants: [] }),
+    services.subscriptions.createPlan({ key: "cursor-c", displayName: "Cursor C", grants: [] })
+  ]);
+
+  for (const plan of plans) {
+    await services.subscriptions.create(user(), plan.id);
+  }
+
+  const first = await services.subscriptions.list(user(), { limit: 2 });
+  assert.equal(first.items.length, 2);
+  assert.ok(first.nextCursor);
+  const second = await services.subscriptions.list(user(), { limit: 2, cursor: first.nextCursor });
+  assert.equal(second.items.length, 1);
+  assert.equal(second.nextCursor, undefined);
+  assert.notEqual(first.items[0]?.id, second.items[0]?.id);
   core.close();
 });
 

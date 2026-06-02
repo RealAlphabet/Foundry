@@ -121,7 +121,7 @@ export function createStandardBusinessPolicies(): Array<BusinessPolicyDefinition
         const option = acquisitionOptionFromContext(ctx);
         if (!option) return { allowed: false, reason: "product_option_context_missing" };
         const purchases = await ctx.repositories.purchases.listBySubject(ctx.subject, { limit: 500 });
-        const count = purchases.filter(
+        const count = purchases.items.filter(
           (purchase) =>
             purchase.productId === ctx.target.value.id &&
             purchase.optionKey === option.key &&
