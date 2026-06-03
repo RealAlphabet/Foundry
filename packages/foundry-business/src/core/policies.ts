@@ -1,3 +1,9 @@
+import {
+  PolicyRegistry,
+  type PolicyDecision,
+  type PolicyEvaluationResult,
+  type PolicyDefinition
+} from "foundry-policy";
 import type { BusinessRepositories } from "./repositories.js";
 import type { BusinessId, BusinessPolicyRef, BusinessPolicySet, Coupon, GiftCard, Plan, Product, SubjectReference } from "./types.js";
 
@@ -71,115 +77,108 @@ export function defineBusinessPolicy<TConfig = unknown>(
 }
 
 export class BusinessPolicyRegistry {
-  private readonly policies = new Map<string, BusinessPolicyDefinition>();
+  private readonly registry = new PolicyRegistry<BusinessPolicyRuntimeContext>();
 
   register<TConfig>(definition: BusinessPolicyDefinition<TConfig>): void {
-    if (this.policies.has(definition.name)) {
-      throw new Error(`Business policy already registered: ${definition.name}`);
-    }
-    this.policies.set(definition.name, definition as BusinessPolicyDefinition);
+    this.registry.register(toGenericPolicyDefinition(definition));
   }
 
   has(name: string): boolean {
-    return this.policies.has(name);
+    return this.registry.has(name);
   }
 
   async evaluate(set: BusinessPolicySet | undefined, ctx: BusinessPolicyContext): Promise<BusinessPolicyEvaluationResult> {
-    const refs = set?.refs ?? [];
-    if (refs.length === 0) {
-      return { allowed: true, evaluations: [] };
+    return fromGenericEvaluationResult(
+      await this.registry.evaluate(set, {
+        ...ctx,
+        metadata: ctx.metadata ?? {}
+      })
+    );
+  }
+}
+
+type BusinessPolicyRuntimeContext = BusinessPolicyContext & { metadata: Record<string, unknown> };
+
+function toGenericPolicyDefinition<TConfig>(
+  definition: BusinessPolicyDefinition<TConfig>
+): PolicyDefinition<BusinessPolicyRuntimeContext, TConfig> {
+  return {
+    name: definition.name,
+    validateConfig: definition.validateConfig,
+    async evaluate(ctx, config) {
+      return toGenericPolicyDecision(await definition.evaluate(ctx, config));
     }
+  };
+}
 
-    const mode = set?.mode ?? "all";
-    const requiredRefs = refs.filter((ref) => (ref.mode ?? "required") === "required");
-    const evaluations: BusinessPolicyEvaluation[] = [];
-    let anyRequiredAllowed = false;
-    let firstRequiredDenial:
-      | {
-          policyName: string;
-          reason: string;
-          publicMessage?: string;
-        }
-      | undefined;
+function toGenericPolicyDecision(decision: BusinessPolicyDecision): PolicyDecision {
+  if (decision.allowed) {
+    return {
+      effect: "allow",
+      metadata: decision.metadata
+    };
+  }
+  return {
+    effect: "deny",
+    reason: decision.reason,
+    publicMessage: decision.publicMessage,
+    metadata: decision.metadata
+  };
+}
 
-    for (const ref of refs) {
-      const decision = await this.evaluateRef(ref, ctx);
-      evaluations.push({ ref, decision });
+function fromGenericEvaluationResult(result: PolicyEvaluationResult): BusinessPolicyEvaluationResult {
+  const evaluations = result.evaluations.map((evaluation) => ({
+    ref: evaluation.ref as BusinessPolicyRef,
+    decision: fromGenericPolicyDecision(evaluation.decision)
+  }));
 
-      if ((ref.mode ?? "required") === "advisory") {
-        continue;
-      }
-
-      if (decision.allowed) {
-        anyRequiredAllowed = true;
-        continue;
-      }
-
-      firstRequiredDenial ??= {
-        policyName: ref.name,
-        reason: decision.reason,
-        publicMessage: decision.publicMessage
-      };
-
-      if (mode === "all") {
-        return {
-          allowed: false,
-          policyName: ref.name,
-          reason: decision.reason,
-          publicMessage: decision.publicMessage,
-          evaluations
-        };
-      }
-    }
-
-    if (mode === "any" && requiredRefs.length > 0 && !anyRequiredAllowed) {
-      return {
-        allowed: false,
-        policyName: firstRequiredDenial?.policyName ?? requiredRefs[0]!.name,
-        reason: firstRequiredDenial?.reason ?? "business_policy_denied",
-        publicMessage: firstRequiredDenial?.publicMessage,
-        evaluations
-      };
-    }
-
+  if ("allowed" in result && result.allowed) {
     return { allowed: true, evaluations };
   }
 
-  private async evaluateRef(ref: BusinessPolicyRef, ctx: BusinessPolicyContext): Promise<BusinessPolicyDecision> {
-    const policy = this.policies.get(ref.name);
-    if (!policy) {
-      return {
-        allowed: false,
-        reason: "business_policy_not_registered",
-        metadata: { policyName: ref.name }
-      };
-    }
-
-    let config: unknown;
-    try {
-      config = policy.validateConfig ? policy.validateConfig(ref.config) : ref.config;
-    } catch (error) {
-      return {
-        allowed: false,
-        reason: "business_policy_invalid_config",
-        metadata: {
-          policyName: ref.name,
-          error: error instanceof Error ? error.message : String(error)
-        }
-      };
-    }
-
-    try {
-      return await policy.evaluate(ctx, config);
-    } catch (error) {
-      return {
-        allowed: false,
-        reason: "business_policy_error",
-        metadata: {
-          policyName: ref.name,
-          error: error instanceof Error ? error.message : String(error)
-        }
-      };
-    }
+  if ("challenge" in result) {
+    return {
+      allowed: false,
+      policyName: result.policyName,
+      reason: "business_policy_challenge_not_supported",
+      publicMessage: "Business policy challenge is not supported in this context",
+      evaluations
+    };
   }
+
+  return {
+    allowed: false,
+    policyName: result.policyName,
+    reason: toBusinessPolicyReason(result.reason),
+    publicMessage: result.publicMessage ?? result.message,
+    evaluations
+  };
+}
+
+function fromGenericPolicyDecision(decision: PolicyDecision): BusinessPolicyDecision {
+  if (decision.effect === "allow") {
+    return { allowed: true, metadata: decision.metadata };
+  }
+  if (decision.effect === "challenge") {
+    return {
+      allowed: false,
+      reason: "business_policy_challenge_not_supported",
+      publicMessage: "Business policy challenge is not supported in this context",
+      metadata: decision.metadata
+    };
+  }
+  return {
+    allowed: false,
+    reason: toBusinessPolicyReason(decision.reason),
+    publicMessage: decision.publicMessage ?? decision.message,
+    metadata: decision.metadata
+  };
+}
+
+function toBusinessPolicyReason(reason: string): string {
+  if (reason === "policy_not_registered") return "business_policy_not_registered";
+  if (reason === "policy_invalid_config") return "business_policy_invalid_config";
+  if (reason === "policy_error") return "business_policy_error";
+  if (reason === "policy_denied") return "business_policy_denied";
+  return reason;
 }

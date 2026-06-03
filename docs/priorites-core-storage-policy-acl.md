@@ -62,10 +62,11 @@ Priorites:
 1. Fait: definir `foundry-policy` comme moteur global de policies simples.
 2. Fait: brancher `foundry-policy` comme etape officielle de l'ActionPipeline.
 3. Fait: permettre a Storage de declarer un `PolicySet` par action.
-4. Definir `foundry-acl` comme moteur ABAC separe.
-5. Ne pas mettre de moteur ACL dans Storage.
-6. Ne pas laisser Business garder son propre moteur de policies a terme.
-7. Garder `SecurityPolicyRegistry` comme compatibilite transitoire pour rate limit, captcha et challenges.
+4. Fait: migrer `BusinessPolicyRegistry` pour deleguer a `foundry-policy` en conservant l'API Business.
+5. Fait: definir le squelette `foundry-acl` comme moteur ABAC separe.
+6. Ne pas mettre de moteur ACL dans Storage.
+7. Ne pas laisser Business garder son propre moteur de policies a terme.
+8. Garder `SecurityPolicyRegistry` comme compatibilite transitoire pour rate limit, captcha et challenges.
 
 Pourquoi:
 
@@ -127,5 +128,7 @@ Storage doit rester reutilisable. Les invariants protegent l'integrite du module
 4. Ajouter les premiers types declaratifs au contrat module sans refactor massif.
 5. Cadrer `foundry-policy` et `foundry-acl` en packages separes avant implementation lourde.
 6. Migrer progressivement Storage/Business vers le contrat module declaratif.
-7. Migrer les policies Business vers `foundry-policy`.
-8. Creer le squelette `foundry-acl` separe.
+7. Fait: migrer le registry Business vers `foundry-policy`.
+8. Fait: creer le squelette `foundry-acl` separe.
+9. A faire: migrer les types BusinessPolicyRef/BusinessPolicySet vers des aliases directs de `foundry-policy`.
+10. A faire: specifier le chargement de ressources ACL avant branchement dans l'ActionPipeline.

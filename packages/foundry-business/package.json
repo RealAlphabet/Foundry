@@ -7,6 +7,7 @@
   "private": true,
   "dependencies": {
     "foundry-data": "file:../foundry-data",
+    "foundry-policy": "file:../foundry-policy",
     "foundation-core": "file:../.."
   }
 }

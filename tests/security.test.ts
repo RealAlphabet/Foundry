@@ -14,6 +14,7 @@ import {
 } from "../src/index.js";
 import { FlowConcurrencyCheck } from "../src/core/security/flow-concurrency.js";
 import { MemoryRateLimitStore } from "../src/infrastructure/security/memory-rate-limit-store.js";
+import { AclRuleRegistry, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 
 test("action pipeline returns challenges without running the handler", async () => {
@@ -181,6 +182,36 @@ test("action pipeline evaluates generic policies before running the handler", as
     reason: "target_blocked",
     message: "Target is blocked",
     retryAfterSeconds: undefined
+  });
+});
+
+test("acl registry denies when a matching rule rejects access", async () => {
+  const acl = new AclRuleRegistry([
+    defineAclRule({
+      name: "storage.object.owner-can-delete",
+      evaluate(ctx) {
+        if (ctx.action !== "storage.object.delete") return { allowed: true };
+        return ctx.resource.owner?.type === ctx.subject.type && ctx.resource.owner.id === ctx.subject.id
+          ? { allowed: true }
+          : { allowed: false, reason: "storage_object_delete_forbidden" };
+      }
+    })
+  ]);
+
+  const decision = await acl.can({
+    subject: { type: "user", id: "user-1" },
+    action: "storage.object.delete",
+    resource: {
+      type: "storage.object",
+      id: "object-1",
+      owner: { type: "user", id: "user-2" }
+    },
+    now: new Date()
+  });
+
+  assert.deepEqual(decision, {
+    allowed: false,
+    reason: "storage_object_delete_forbidden"
   });
 });
 

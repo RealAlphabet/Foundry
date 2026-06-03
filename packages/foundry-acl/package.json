@@ -1,0 +1,8 @@
+{
+  "name": "foundry-acl",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-acl/src/index.js",
+  "types": "dist/packages/foundry-acl/src/index.d.ts",
+  "private": true
+}
