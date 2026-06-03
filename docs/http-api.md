@@ -219,6 +219,18 @@ Authorization: Bearer <token>
 
 Les tokens OAuth sont chiffres avec AES-256-GCM avant stockage.
 
+Login OAuth2 sur une connexion deja liee :
+
+```txt
+GET /oauth2/:provider/login/authorize?redirectUri=http://localhost:5173/oauth2/google/login/callback
+```
+
+```txt
+POST /oauth2/:provider/login/callback
+```
+
+Le login OAuth2 passe par `oauth2.login.complete`, applique les policies configurees, puis delegue l'emission de session a `foundry-auth`.
+
 ## TOTP
 
 Etat TOTP :

@@ -45,6 +45,9 @@ const turnstile = new TurnstileCaptchaProvider({
 const foundation = await createFoundryIdentityPreset({
   databasePath: process.env.DATABASE_PATH ?? "foundation.sqlite",
   encryptionKey: Buffer.from(process.env.ENCRYPTION_KEY_HEX!, "hex"),
+  session: {
+    ttlMs: 1000 * 60 * 60 * 24 * 14
+  },
   security: {
     policies: {
       "auth.login.password": [

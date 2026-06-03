@@ -39,6 +39,7 @@ test("foundry-auth module registers services and supports register/login", async
   assert.equal(runtime.services.totp, authModule.services?.totp);
   assert.equal(runtime.services.backupCodes, authModule.services?.backupCodes);
   assert.equal(runtime.services.passkeys, authModule.services?.passkeys);
+  assert.equal(runtime.services.sessionIssuer, authModule.services?.sessionIssuer);
 
   const registered = await authModule.services!.auth.register({
     email: "ada@example.test",
@@ -54,5 +55,46 @@ test("foundry-auth module registers services and supports register/login", async
   assert.equal(registered.user.email, "ada@example.test");
   assert.equal(loggedIn.user.id, registered.user.id);
   authModule.close?.();
+  await data.store.close?.();
+});
+
+test("foundry-auth session ttl is configurable", async () => {
+  const { modules, data } = setupRuntime();
+  const authModule = createAuthModule({
+    encryptionKey: randomBytes(32),
+    routes: { enabled: false },
+    session: { ttlMs: 1_000 }
+  });
+
+  await modules.register(authModule);
+
+  const before = Date.now();
+  const registered = await authModule.services!.auth.register({
+    email: "ttl@example.test",
+    username: "ttl",
+    displayName: "TTL",
+    password: "correct horse battery staple"
+  });
+  const expiresAt = new Date(registered.session.expiresAt).getTime();
+
+  assert.ok(expiresAt >= before + 1_000);
+  assert.ok(expiresAt < before + 5_000);
+
+  await data.store.close?.();
+});
+
+test("foundry-auth rejects invalid session ttl", async () => {
+  const { modules, data } = setupRuntime();
+  const authModule = createAuthModule({
+    encryptionKey: randomBytes(32),
+    routes: { enabled: false },
+    session: { ttlMs: 0 }
+  });
+
+  await assert.rejects(
+    () => modules.register(authModule),
+    /session\.ttlMs must be a positive safe integer/
+  );
+
   await data.store.close?.();
 });

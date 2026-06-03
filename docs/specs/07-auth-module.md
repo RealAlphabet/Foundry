@@ -148,6 +148,9 @@ createAuthModule({
   passkeys: {
     assertionVerifier
   },
+  session: {
+    ttlMs: 1000 * 60 * 60 * 24 * 30
+  },
   security: {
     policies,
     registry,
@@ -161,6 +164,7 @@ createAuthModule({
 
 - `passwordPolicy` permet de brancher une politique custom ou les options de `SimplePasswordPolicy`.
 - `passkeys.assertionVerifier` permet de fournir un verifier WebAuthn concret.
+- `session.ttlMs` configure la duree de vie des sessions en millisecondes. Par defaut : 30 jours.
 - `security.service` permet de remplacer completement le service de challenges.
 - `security.policies`, `registry`, `flowManager` et `captchaProviders` permettent de composer rate limit, captcha, TOTP, backup codes et passkeys sans modifier les services metier.
 

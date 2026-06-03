@@ -13,6 +13,7 @@ import {
 import {
   createAuthModule,
   requireAuth,
+  type AccountLinkingPolicy,
   type AuthFlowManager,
   type AuthModule,
   type CaptchaProvider,
@@ -58,6 +59,9 @@ export interface FoundryIdentityPresetOptions {
   passkeys?: {
     assertionVerifier?: PasskeyAssertionVerifier;
   };
+  session?: {
+    ttlMs?: number;
+  };
   passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
   oauth2?: {
     mountPath?: string;
@@ -65,6 +69,9 @@ export interface FoundryIdentityPresetOptions {
     google?: OAuthClientConfig;
     discord?: OAuthClientConfig;
     actionPolicies?: OAuth2ActionPolicyMap;
+    login?: {
+      accountLinkingPolicy?: AccountLinkingPolicy;
+    };
   };
 }
 
@@ -95,6 +102,7 @@ export async function createFoundryIdentityPreset(options: FoundryIdentityPreset
     encryptionKey: options.encryptionKey,
     security: options.security,
     passkeys: options.passkeys,
+    session: options.session,
     passwordPolicy: options.passwordPolicy
   });
   await kernel.register(authModule);
@@ -105,7 +113,8 @@ export async function createFoundryIdentityPreset(options: FoundryIdentityPreset
     providers: options.oauth2?.providers,
     google: options.oauth2?.google,
     discord: options.oauth2?.discord,
-    actionPolicies: options.oauth2?.actionPolicies
+    actionPolicies: options.oauth2?.actionPolicies,
+    login: options.oauth2?.login
   });
   await kernel.register(oauth2Module);
 

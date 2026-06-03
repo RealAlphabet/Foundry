@@ -38,13 +38,13 @@ Auth possede les primitives d'authentification. OAuth2, passkeys et username/pas
 
 `foundry-oauth2` peut demander a `foundry-auth` de creer une session apres validation explicite des policies. Il ne cree pas de session directement.
 
-## Interfaces Cibles
+## Interfaces
 
 ```ts
 interface AuthMethodProvider {
   name: string;
+  action: string;
   start(input: AuthMethodStartInput): Promise<AuthMethodStartResult>;
-  complete(input: AuthMethodCompleteInput): Promise<AuthMethodCompleteResult>;
 }
 
 interface AuthFlowHandler {
@@ -60,7 +60,7 @@ interface CredentialVerifier {
 
 interface SessionIssuer {
   issue(input: SessionIssueInput): Promise<SessionIssueResult>;
-  revoke(input: SessionRevokeInput): Promise<void>;
+  revoke(input: SessionRevokeInput): Promise<PublicSession>;
 }
 
 interface AccountLinkingPolicy {
@@ -68,7 +68,17 @@ interface AccountLinkingPolicy {
 }
 ```
 
-Ces interfaces sont une cible de conception. Elles ne sont pas encore l'API publique stable.
+Ces interfaces existent dans `foundry-auth`. Elles stabilisent les points d'extension sans remplacer encore toute l'API publique historique.
+
+## Etat Implementation
+
+- `AuthenticationService.register(...)` passe par `PasswordRegistrationProvider`.
+- `AuthenticationService.login(...)` passe par `PasswordLoginProvider`.
+- La verification password passe par `PasswordCredentialVerifier`.
+- L'emission et la revocation de session passent par `SessionIssuer`.
+- `createAuthModule(...)` expose `runtime.services.sessionIssuer`.
+- `DefaultSessionIssuer` utilise un TTL par defaut de 30 jours, configurable via `session.ttlMs`.
+- `foundry-oauth2` peut utiliser `SessionIssuer` pour completer un login OAuth2 sur une connexion deja liee.
 
 ## Actions
 
@@ -98,7 +108,6 @@ Chaque action passe par `runtime.actions.run(...)` pour conserver policies, ACL,
 
 Ce document ne demande pas encore :
 
-- de remplacer `AuthenticationService` ;
 - de migrer toutes les routes vers un moteur `AuthMethodProvider` ;
 - de changer le format public des responses Auth ;
-- d'implementer OAuth2 login complet.
+- de creer automatiquement un user depuis un login OAuth2 non lie.

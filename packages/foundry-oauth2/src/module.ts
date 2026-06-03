@@ -2,7 +2,7 @@ import type {
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
-import type { AuthenticationService } from "foundry-auth";
+import type { AccountLinkingPolicy, AuthenticationService, SessionIssuer } from "foundry-auth";
 import { AesGcmSecretCipher } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { DataStore } from "foundry-data";
@@ -33,6 +33,9 @@ export interface OAuth2ModuleOptions {
     connections?: OAuthConnectionRepository;
   };
   actionPolicies?: OAuth2ActionPolicyMap;
+  login?: {
+    accountLinkingPolicy?: AccountLinkingPolicy;
+  };
 }
 
 export type OAuth2ProviderInput = OAuthProviderStrategy | (() => OAuthProviderStrategy);
@@ -66,14 +69,22 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
     actions: createOAuth2ActionDefinitions(options.actionPolicies),
     register(runtime: FoundryRuntime) {
       const auth = runtime.services.auth as AuthenticationService | undefined;
+      const sessionIssuer = runtime.services.sessionIssuer as SessionIssuer | undefined;
       const events = runtime.services.events as EventBus | undefined;
-      if (!auth || !events) {
-        throw new Error("Foundry OAuth2 requires auth and events services");
+      if (!auth || !events || !sessionIssuer) {
+        throw new Error("Foundry OAuth2 requires auth, sessionIssuer and events services");
       }
       const repositories = createOAuth2Repositories(options, runtime);
 
       const registry = createOAuthProviderRegistry(options);
-      const oauth = new OAuthService(registry, repositories.connections, new AesGcmSecretCipher(options.encryptionKey), events);
+      const oauth = new OAuthService(
+        registry,
+        repositories.connections,
+        new AesGcmSecretCipher(options.encryptionKey),
+        events,
+        sessionIssuer,
+        options.login?.accountLinkingPolicy
+      );
       module.services = { oauth, providers: registry };
       module.repositories = repositories;
 

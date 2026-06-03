@@ -26,8 +26,10 @@ import type {
 import {
   AuthenticationService,
   BackupCodeService,
+  DefaultSessionIssuer,
   PasskeyService,
   PersistentEventBus,
+  type SessionIssuer,
   SystemClock,
   TotpService
 } from "./core/index.js";
@@ -83,6 +85,9 @@ export interface AuthModuleOptions {
   passkeys?: {
     assertionVerifier?: PasskeyAssertionVerifier;
   };
+  session?: {
+    ttlMs?: number;
+  };
   passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
 }
 
@@ -97,6 +102,7 @@ export interface AuthModuleServices {
   totp: TotpService;
   backupCodes: BackupCodeService;
   passkeys: PasskeyService;
+  sessionIssuer: SessionIssuer;
   security: SecurityService;
   events: EventBus;
 }
@@ -148,6 +154,7 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
       runtime.services.totp = services.totp;
       runtime.services.backupCodes = services.backupCodes;
       runtime.services.passkeys = services.passkeys;
+      runtime.services.sessionIssuer = services.sessionIssuer;
       runtime.services.security = services.security;
       runtime.services.events = services.events;
 
@@ -189,6 +196,9 @@ function createAuthServices(
 ): AuthModuleServices {
   const eventBus = new PersistentEventBus(repositories.events);
   const cipher = new AesGcmSecretCipher(options.encryptionKey);
+  const clock = new SystemClock();
+  const tokenService = new NodeTokenService();
+  const passwordHasher = new Argon2PasswordHasher();
   const totp = new TotpService(
     repositories.totpSecrets,
     new OtplibTotpProvider(),
@@ -200,7 +210,7 @@ function createAuthServices(
   const backupCodes = new BackupCodeService(
     repositories.backupCodes,
     repositories.totpSecrets,
-    new NodeTokenService(),
+    tokenService,
     eventBus
   );
   const passkeys = new PasskeyService(
@@ -227,20 +237,29 @@ function createAuthServices(
     options.passwordPolicy && "validate" in options.passwordPolicy
       ? options.passwordPolicy
       : new SimplePasswordPolicy(options.passwordPolicy);
+  const sessionIssuer = new DefaultSessionIssuer(
+    repositories.users,
+    repositories.sessions,
+    tokenService,
+    eventBus,
+    clock,
+    { ttlMs: options.session?.ttlMs }
+  );
   const auth = new AuthenticationService(
     repositories.users,
     repositories.credentials,
     repositories.sessions,
-    new Argon2PasswordHasher(),
-    new NodeTokenService(),
+    passwordHasher,
+    tokenService,
     eventBus,
-    new SystemClock(),
+    clock,
     security,
     passwordPolicy,
-    runtime.actions
+    runtime.actions,
+    sessionIssuer
   );
 
-  return { auth, totp, backupCodes, passkeys, security, events: eventBus };
+  return { auth, totp, backupCodes, passkeys, sessionIssuer, security, events: eventBus };
 }
 
 function mountAuthRoutes(

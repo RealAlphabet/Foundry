@@ -5,14 +5,11 @@ import type {
 } from "./repositories.js";
 import type {
   AuthenticatedPrincipal,
-  PublicSession,
   RequestContext,
-  User
+  PublicSession
 } from "./types.js";
 import { ActionPipeline, type ActionRunner } from "foundation-core";
-import { toPublicSession } from "./session.js";
 import {
-  assertPasswordPolicy,
   NoopSecurityService,
   SimplePasswordPolicy,
   type CompleteSecurityChallengeInput,
@@ -21,12 +18,20 @@ import {
   type PasswordPolicy,
   type SecurityFlowInterruption
 } from "../security/index.js";
-import { ConflictError, NotFoundError } from "foundation-core";
+import { NotFoundError } from "foundation-core";
+import { toPublicSession } from "./session.js";
 import { UnauthorizedError } from "./errors.js";
 import type { EventBus } from "./event-bus.js";
 import type { Clock, PasswordHasher, TokenService } from "./ports.js";
-
-const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+import {
+  DefaultSessionIssuer,
+  PasswordCredentialVerifier,
+  PasswordLoginProvider,
+  PasswordRegistrationProvider,
+  type AuthFlowResult,
+  type AuthResult,
+  type SessionIssuer
+} from "./auth-extensibility.js";
 
 export interface RegisterInput {
   email: string;
@@ -54,16 +59,13 @@ interface AuthenticationSecurityPort {
   consumeFlow(input: ConsumeSecurityFlowInput): Promise<unknown>;
 }
 
-export interface AuthResult {
-  status: "authenticated";
-  user: User;
-  session: PublicSession;
-  token: string;
-}
-
-export type AuthFlowResult = AuthResult | SecurityFlowInterruption;
+export type { AuthFlowResult, AuthResult } from "./auth-extensibility.js";
 
 export class AuthenticationService {
+  private readonly sessionIssuer: SessionIssuer;
+  private readonly passwordRegistration: PasswordRegistrationProvider;
+  private readonly passwordLogin: PasswordLoginProvider;
+
   constructor(
     private readonly users: UserRepository,
     private readonly credentials: PasswordCredentialRepository,
@@ -74,74 +76,34 @@ export class AuthenticationService {
     private readonly clock: Clock,
     private readonly security: AuthenticationSecurityPort = new NoopSecurityService(),
     private readonly passwordPolicy: PasswordPolicy = new SimplePasswordPolicy(),
-    private readonly actions: ActionRunner = new ActionPipeline({ security })
-  ) {}
+    private readonly actions: ActionRunner = new ActionPipeline({ security }),
+    sessionIssuer?: SessionIssuer
+  ) {
+    this.sessionIssuer = sessionIssuer ?? new DefaultSessionIssuer(this.users, this.sessions, this.tokens, this.events, this.clock);
+    this.passwordRegistration = new PasswordRegistrationProvider(
+      this.users,
+      this.credentials,
+      this.passwords,
+      this.events,
+      this.passwordPolicy,
+      this.sessionIssuer,
+      this.actions
+    );
+    this.passwordLogin = new PasswordLoginProvider(
+      this.users,
+      this.credentials,
+      new PasswordCredentialVerifier(this.passwords),
+      this.sessionIssuer,
+      this.actions
+    );
+  }
 
   async register(input: RegisterInput): Promise<AuthFlowResult> {
-    const result = await this.actions.run("auth.register", {
-      flowId: input.flowId,
-      subjectKey: this.emailSubject("auth.register", input.email),
-      metadata: { email: input.email },
-      ...input.context
-    }, async () => {
-      assertPasswordPolicy(
-        await this.passwordPolicy.validate({
-          password: input.password,
-          email: input.email,
-          username: input.username,
-          displayName: input.displayName
-        })
-      );
-
-      if (await this.users.findByEmail(input.email)) {
-        throw new ConflictError("Email already registered");
-      }
-
-      if (await this.users.findByUsername(input.username)) {
-        throw new ConflictError("Username already registered");
-      }
-
-      const user = await this.users.create({
-        email: input.email,
-        username: input.username,
-        displayName: input.displayName,
-        avatarUrl: input.avatarUrl
-      });
-      const passwordHash = await this.passwords.hash(input.password);
-      await this.credentials.create(user.id, passwordHash);
-      await this.events.emit("user.created", { userId: user.id }, { actorId: user.id });
-
-      return this.createSession(user, input.context);
-    }, { consumeFlowOnSuccess: true });
-
-    return result as AuthFlowResult;
+    return this.passwordRegistration.start(input);
   }
 
   async login(input: LoginInput): Promise<AuthFlowResult> {
-    const result = await this.actions.run("auth.login.password", {
-      flowId: input.flowId,
-      subjectKey: this.emailSubject("auth.login.password", input.email),
-      metadata: { email: input.email },
-      ...input.context
-    }, async () => {
-      const user = await this.users.findByEmail(input.email);
-      if (!user) {
-        throw new UnauthorizedError("Invalid credentials");
-      }
-
-      const credential = await this.credentials.findByUserId(user.id);
-      const valid = credential
-        ? await this.passwords.verify(credential.passwordHash, input.password)
-        : false;
-
-      if (!valid) {
-        throw new UnauthorizedError("Invalid credentials");
-      }
-
-      return this.createSession(user, input.context);
-    }, { consumeFlowOnSuccess: true });
-
-    return result as AuthFlowResult;
+    return this.passwordLogin.start(input);
   }
 
   completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult> {
@@ -183,9 +145,8 @@ export class AuthenticationService {
   }
 
   async logout(sessionId: string): Promise<PublicSession> {
-    const session = await this.sessions.revoke(sessionId, this.clock.now().toISOString());
-    await this.events.emit("session.revoked", { sessionId }, { actorId: session.userId });
-    return toPublicSession(session);
+    const session = await this.sessions.findById(sessionId);
+    return this.sessionIssuer.revoke({ actorId: session?.userId ?? "unknown", sessionId });
   }
 
   async listSessions(userId: string): Promise<PublicSession[]> {
@@ -205,9 +166,7 @@ export class AuthenticationService {
         throw new NotFoundError("Session not found");
       }
 
-      const session = await this.sessions.revoke(sessionId, this.clock.now().toISOString());
-      await this.events.emit("session.revoked", { sessionId }, { actorId });
-      return toPublicSession(session);
+      return this.sessionIssuer.revoke({ actorId, sessionId });
     });
 
     if ("status" in result) {
@@ -220,27 +179,7 @@ export class AuthenticationService {
     return result;
   }
 
-  private async createSession(user: User, context?: RequestContext): Promise<AuthResult> {
-    const issued = await this.tokens.issue();
-    const expiresAt = new Date(this.clock.now().getTime() + SESSION_TTL_MS).toISOString();
-    const session = await this.sessions.create({
-      userId: user.id,
-      tokenHash: issued.tokenHash,
-      expiresAt,
-      context
-    });
-
-    await this.events.emit("session.created", { sessionId: session.id }, { actorId: user.id });
-
-    return {
-      status: "authenticated",
-      user,
-      session: toPublicSession(session),
-      token: issued.token
-    };
-  }
-
-  private emailSubject(action: string, email: string): string {
-    return `${action}:email:${email.toLowerCase()}`;
+  issueSession(input: Parameters<SessionIssuer["issue"]>[0]): Promise<AuthResult> {
+    return this.sessionIssuer.issue(input);
   }
 }

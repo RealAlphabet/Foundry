@@ -84,6 +84,56 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     }
   });
 
+  router.get("/:provider/login/authorize", async (req, res, next) => {
+    try {
+      const provider = routeParam(req, "provider");
+      const query = authorizeSchema.parse(req.query);
+      const state = randomBytes(16).toString("base64url");
+      const result = await options.actions.run(
+        oauth2ActionNames.loginStart,
+        anonymousActionContext(req, oauth2ActionNames.loginStart, { type: "oauth2.provider", id: provider }, { provider }),
+        () => ({
+          authorizationUrl: options.oauth.getAuthorizationUrl(
+            provider,
+            query.redirectUri,
+            state,
+            parseScopes(query.scopes)
+          ),
+          state
+        })
+      );
+      if (sendActionInterruption(res, result)) return;
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/:provider/login/callback", async (req, res, next) => {
+    try {
+      const provider = routeParam(req, "provider");
+      const body = callbackSchema.parse(req.body);
+      const result = await options.actions.run(
+        oauth2ActionNames.loginComplete,
+        anonymousActionContext(req, oauth2ActionNames.loginComplete, { type: "oauth2.provider", id: provider }, { provider }),
+        () =>
+          options.oauth.completeLogin({
+            provider,
+            code: body.code,
+            redirectUri: body.redirectUri,
+            context: {
+              ipAddress: req.ip,
+              userAgent: req.header("user-agent") ?? undefined
+            }
+          })
+      );
+      if (sendActionInterruption(res, result)) return;
+      res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post("/:provider/callback", authenticated, async (req, res, next) => {
     try {
       const provider = routeParam(req, "provider");
@@ -107,6 +157,27 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
   });
 
   return router;
+}
+
+function anonymousActionContext(
+  req: Request,
+  action: OAuth2ActionName,
+  target: ActionContext["target"],
+  metadata: Record<string, unknown> = {}
+): ActionContext {
+  return {
+    action,
+    subjectKey: `${action}:ip:${req.ip}`,
+    ipAddress: req.ip,
+    userAgent: req.header("user-agent") ?? undefined,
+    target,
+    request: {
+      method: req.method,
+      path: req.path,
+      route: typeof req.route?.path === "string" ? req.route.path : undefined
+    },
+    metadata
+  };
 }
 
 function parseScopes(value: string | string[] | undefined): string[] | undefined {

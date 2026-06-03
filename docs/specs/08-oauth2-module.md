@@ -95,18 +95,19 @@ Flow recommande :
 ```txt
 oauth2.login.complete
 -> policies OAuth2 login
--> auth.session.create
+-> auth SessionIssuer
 ```
 
 Auth reste responsable des sessions.
 
-Etat actuel : le module supporte surtout le link/unlink de connexions OAuth2 a un utilisateur authentifie.
-
-Le login OAuth2 complet reste a specialiser plus tard avec une policy explicite :
+Etat actuel : le module supporte :
 
 ```txt
-oauth2.login.complete -> policy -> auth session
+oauth2.connection.complete_link -> lien sur user authentifie
+oauth2.login.complete -> policy -> session Auth si la connexion existe deja
 ```
+
+Un login OAuth2 sans connexion deja liee est refuse. La creation automatique de compte reste hors perimetre tant que les policies de linking/account provisioning ne sont pas stabilisees.
 
 ## Storage tokens
 
@@ -126,6 +127,8 @@ Routes optionnelles :
 ```txt
 /oauth2/:provider/authorize
 /oauth2/:provider/callback
+/oauth2/:provider/login/authorize
+/oauth2/:provider/login/callback
 /oauth2/connections
 /oauth2/connections/:id
 ```

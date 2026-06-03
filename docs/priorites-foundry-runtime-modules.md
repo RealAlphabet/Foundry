@@ -43,12 +43,14 @@ Critere de fin : les docs ne decrivent plus l'ancienne facade identity dans Core
 
 ## 4. Auth Extensible
 
-Etat : cadre.
+Etat : v1 fait.
 
 Fait :
 
-- ajouter une spec cible pour `AuthMethodProvider`, `AuthFlowHandler`, `CredentialVerifier`, `SessionIssuer` et `AccountLinkingPolicy` ;
+- ajouter les interfaces `AuthMethodProvider`, `AuthFlowHandler`, `CredentialVerifier`, `SessionIssuer` et `AccountLinkingPolicy` ;
+- faire passer register/login password par les providers Auth ;
+- exposer `SessionIssuer` via `foundry-auth` ;
+- preparer `oauth2.login.complete -> policy -> SessionIssuer` pour les connexions deja liees ;
 - preciser que OAuth2 et Passkey sont des extensions de l'auth, pas des responsabilites Core ;
-- garder l'implementation concrete pour un chantier ulterieur.
 
-Critere de fin : le prochain refactoring Auth peut suivre une spec stable sans reinventer le modele.
+Critere de fin : les futures methodes Auth peuvent s'accrocher au modele sans modifier le kernel.

@@ -1,3 +1,4 @@
+export * from "./auth-extensibility.js";
 export * from "./authentication-service.js";
 export * from "./backup-code-service.js";
 export * from "./errors.js";
