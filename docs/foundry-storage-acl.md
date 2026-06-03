@@ -53,11 +53,12 @@ Types resolus :
 ## Exemple
 
 ```ts
-import { AclRuleRegistry, defineAclRule } from "foundry-acl";
+import { AclRuleRegistry } from "foundry-acl";
 import { createFoundationCore } from "foundation-core";
 import {
   createStorageAclResourceLoaders,
   createStorageModule,
+  createStandardStorageAclRules,
   SQLiteStoragePersistence
 } from "foundry-storage";
 
@@ -65,24 +66,7 @@ const storageRepositories = new SQLiteStoragePersistence({
   path: "foundry-storage.sqlite"
 });
 
-const acl = new AclRuleRegistry([
-  defineAclRule({
-    name: "storage.object.owner-only-delete",
-    evaluate(ctx) {
-      if (ctx.action !== "storage.object.delete") return { allowed: true };
-
-      if (ctx.resource.owner?.type === ctx.subject.type && ctx.resource.owner.id === ctx.subject.id) {
-        return { allowed: true };
-      }
-
-      return {
-        allowed: false,
-        reason: "storage_object_delete_forbidden",
-        publicMessage: "Only the owner can delete this object"
-      };
-    }
-  })
-]);
+const acl = new AclRuleRegistry(createStandardStorageAclRules());
 
 const foundry = createFoundationCore({
   databasePath: "foundry.sqlite",
@@ -106,6 +90,25 @@ foundry.register(
   })
 );
 ```
+
+## Rules Standards
+
+Storage fournit :
+
+```ts
+createStandardStorageAclRules()
+```
+
+Rules incluses :
+
+- `storage.object.owner-only-delete` ;
+- `storage.object.owner-or-public-read` ;
+- `storage.upload-session.owner-only-complete`.
+
+Ces rules ne sont pas activees automatiquement. Le dev choisit :
+
+- quelles rules enregistrer dans son `AclRuleRegistry` ;
+- quelles actions Storage proteger avec `acl: "required"`.
 
 ## Actions Sensibles
 

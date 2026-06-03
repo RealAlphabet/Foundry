@@ -135,3 +135,4 @@ Storage doit rester reutilisable. Les invariants protegent l'integrite du module
 11. Fait: brancher `foundry-acl` dans l'ActionPipeline via `acl: "required" | "optional" | "none"`.
 12. Fait: fournir des loaders ACL standards Storage pour bucket, object et upload session.
 13. Fait: documenter l'activation ACL Storage avec `acl: "required"`.
+14. Fait: fournir des rules ACL standards Storage pour delete, read public/owner et complete upload.

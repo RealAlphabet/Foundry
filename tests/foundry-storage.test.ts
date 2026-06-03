@@ -7,9 +7,10 @@ import {
   ActionPipeline,
   ConflictError
 } from "../src/index.js";
-import { AclRuleRegistry, defineAclRule } from "../packages/foundry-acl/src/index.js";
+import { AclRuleRegistry } from "../packages/foundry-acl/src/index.js";
 import {
   createStorageAclResourceLoaders,
+  createStandardStorageAclRules,
   createStorageServices,
   LocalStorageProvider,
   SQLiteStoragePersistence,
@@ -245,17 +246,7 @@ test("storage ACL loaders can protect storage actions through the action pipelin
       uploadSessionId: upload.session.id,
       size: 12
     });
-    const acl = new AclRuleRegistry([
-      defineAclRule({
-        name: "storage.object.owner-only-delete",
-        evaluate(ctx) {
-          if (ctx.action !== "storage.object.delete") return { allowed: true };
-          return ctx.resource.owner?.type === ctx.subject.type && ctx.resource.owner.id === ctx.subject.id
-            ? { allowed: true }
-            : { allowed: false, reason: "storage_object_delete_forbidden", publicMessage: "Only the owner can delete this object" };
-        }
-      })
-    ]);
+    const acl = new AclRuleRegistry(createStandardStorageAclRules());
     const pipeline = new ActionPipeline({
       acl: {
         engine: acl,
@@ -276,6 +267,62 @@ test("storage ACL loaders can protect storage actions through the action pipelin
       message: "Only the owner can delete this object"
     });
     assert.equal((await services.objects.list(user("owner"))).items.length, 1);
+  } finally {
+    persistence.close();
+  }
+});
+
+test("storage standard ACL rules allow public reads and block foreign upload completion", async () => {
+  const { persistence, services } = setup();
+  try {
+    const bucket = await services.buckets.create({ key: "public-assets", visibility: "public" });
+    const upload = await services.objects.createUpload(user("owner"), {
+      bucketId: bucket.id,
+      objectKey: "logo.txt",
+      size: 12
+    });
+    const object = await services.objects.completeUpload(user("owner"), {
+      uploadSessionId: upload.session.id,
+      size: 12
+    });
+    const acl = new AclRuleRegistry(createStandardStorageAclRules());
+    const loaders = createStorageAclResourceLoaders(persistence);
+    const publicObject = await loaders.resolve({
+      subject: { type: "user", id: "reader" },
+      action: "storage.object.download",
+      ref: { type: "storage.object", id: object.id },
+      now: new Date()
+    });
+    const sessionResource = await loaders.resolve({
+      subject: { type: "user", id: "intruder" },
+      action: "storage.object.complete_upload",
+      ref: { type: "storage.upload_session", id: upload.session.id },
+      now: new Date()
+    });
+
+    assert.equal(publicObject?.attributes?.visibility, "public");
+    assert.deepEqual(
+      await acl.can({
+        subject: { type: "user", id: "reader" },
+        action: "storage.object.download",
+        resource: publicObject!,
+        now: new Date()
+      }),
+      { allowed: true }
+    );
+    assert.deepEqual(
+      await acl.can({
+        subject: { type: "user", id: "intruder" },
+        action: "storage.object.complete_upload",
+        resource: sessionResource!,
+        now: new Date()
+      }),
+      {
+        allowed: false,
+        reason: "storage_upload_session_complete_forbidden",
+        publicMessage: "Only the upload session owner can complete this upload"
+      }
+    );
   } finally {
     persistence.close();
   }

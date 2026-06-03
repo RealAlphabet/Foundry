@@ -15,7 +15,9 @@ export function createStorageAclResourceLoaders(repositories: StorageRepositorie
       type: "storage.object",
       async load(ctx) {
         const object = ctx.ref.id ? await repositories.objects.findById(ctx.ref.id) : null;
-        return object ? objectToAclResource(object) : null;
+        if (!object) return null;
+        const bucket = await repositories.buckets.findById(object.bucketId);
+        return objectToAclResource(object, bucket ?? undefined);
       }
     }),
     defineAclResourceLoader({
@@ -34,6 +36,7 @@ function bucketToAclResource(bucket: StorageBucket): AclResource {
     id: bucket.id,
     owner: bucket.owner ? subjectToAclSubject(bucket.owner) : undefined,
     attributes: {
+      kind: "bucket",
       key: bucket.key,
       visibility: bucket.visibility,
       uploadPolicy: bucket.uploadPolicy,
@@ -44,13 +47,16 @@ function bucketToAclResource(bucket: StorageBucket): AclResource {
   };
 }
 
-function objectToAclResource(object: StorageObject): AclResource {
+function objectToAclResource(object: StorageObject, bucket?: StorageBucket): AclResource {
   return {
     type: "storage.object",
     id: object.id,
     owner: subjectToAclSubject(object.owner),
     attributes: {
+      kind: "object",
       bucketId: object.bucketId,
+      bucketKey: bucket?.key,
+      visibility: bucket?.visibility,
       key: object.key,
       size: object.size,
       contentType: object.contentType,
@@ -69,6 +75,7 @@ function uploadSessionToAclResource(session: UploadSession): AclResource {
     id: session.id,
     owner: subjectToAclSubject(session.subject),
     attributes: {
+      kind: "upload_session",
       bucketId: session.bucketId,
       objectKey: session.objectKey,
       expectedSize: session.expectedSize,
