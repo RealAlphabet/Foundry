@@ -74,6 +74,7 @@ export interface StorageModule extends FoundryModule {
 }
 
 export function createStorageModule(options: StorageModuleOptions = {}): StorageModule {
+  const rawRepositories = options.repositories ?? new SQLiteStoragePersistence(options.sqlite ?? { path: "foundry-storage.sqlite" });
   const module: StorageModule = {
     name: "foundry-storage",
     version: "0.1.0",
@@ -84,7 +85,7 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
     data: {
       entities: storageDataEntities
     },
-    actions: createStorageActionDefinitions(),
+    actions: createStorageActionDefinitions(rawRepositories, options.actions ?? {}),
     policies: [
       {
         name: "storage.upload.max-size",
@@ -117,14 +118,9 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
         maxUploadBytes: options.local?.maxUploadBytes,
         routeBasePath: `${mountPath}/_local`
       });
-      const repositories = instrumentRepositories(
-        options.repositories ?? new SQLiteStoragePersistence(options.sqlite ?? { path: "foundry-storage.sqlite" }),
-        runtime.observability
-      );
+      const repositories = instrumentRepositories(rawRepositories, runtime.observability);
       const events = runtime.services.events as EventBus | undefined;
       const services = createStorageServices(repositories, { provider, events });
-
-      registerStorageActions(runtime, repositories, options.actions ?? {});
 
       module.services = services;
       module.repositories = repositories;
@@ -184,43 +180,27 @@ function adminAuthorizeMiddleware(authorize: StorageAdminAuthorize): RequestHand
   };
 }
 
-function registerStorageActions(
-  runtime: FoundryRuntime,
+function createStorageActionDefinitions(
   repositories: StorageRepositories,
   overrides: Partial<Record<StorageActionName, StorageActionOptions>>
-): void {
-  for (const name of STORAGE_TRANSACTIONAL_ACTIONS) {
-    runtime.actions.register({
+): ActionDefinition[] {
+  return [
+    ...STORAGE_TRANSACTIONAL_ACTIONS.map((name) => ({
       name,
-      transaction: "required",
+      transaction: "required" as const,
       transactionManager: repositories.transactions,
       policies: overrides[name]?.policies,
       acl: overrides[name]?.acl,
       checks: overrides[name]?.checks,
       hooks: overrides[name]?.hooks
-    });
-  }
-  for (const name of STORAGE_READ_ACTIONS) {
-    runtime.actions.register({
+    })),
+    ...STORAGE_READ_ACTIONS.map((name) => ({
       name,
-      transaction: "none",
+      transaction: "none" as const,
       policies: overrides[name]?.policies,
       acl: overrides[name]?.acl,
       checks: overrides[name]?.checks,
       hooks: overrides[name]?.hooks
-    });
-  }
-}
-
-function createStorageActionDefinitions(): ActionDefinition[] {
-  return [
-    ...STORAGE_TRANSACTIONAL_ACTIONS.map((name) => ({
-      name,
-      transaction: "required" as const
-    })),
-    ...STORAGE_READ_ACTIONS.map((name) => ({
-      name,
-      transaction: "none" as const
     }))
   ];
 }

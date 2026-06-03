@@ -18,11 +18,37 @@ interface FoundryModuleDefinition {
   data?: ModuleDataDefinition;
   actions?: ActionDefinition[];
   policies?: PolicyDefinition[];
+  acl?: ModuleAclDefinition;
   routes?: ModuleRoutesDefinition;
   observability?: ModuleObservabilityDefinition;
   register(runtime: FoundryRuntime): void | Promise<void>;
 }
 ```
+
+## Etat implementation
+
+Core fournit maintenant `FoundryModuleRegistry`.
+
+`foundry.register(module)` ne se contente plus d'appeler `module.register(runtime)`.
+
+Ordre d'enregistrement :
+
+```txt
+1. valider nom/version/doublons
+2. valider dependencies
+3. enregistrer actions
+4. enregistrer policies si un registry est disponible
+5. enregistrer ACL rules/loaders si un port ACL est disponible
+6. enregistrer health checks et diagnostics declaratifs
+7. appeler module.register(runtime)
+```
+
+`module.register(runtime)` reste necessaire pour le cablage imperatif :
+
+- creation des services ;
+- injection des repositories ;
+- montage des routes ;
+- integration provider.
 
 ## Dependencies
 
@@ -89,6 +115,23 @@ Le moteur de policy les enregistre.
 
 Le module ne doit pas posseder son propre moteur de policies.
 
+Les declarations sans `evaluate` sont traitees comme des descriptions publiques et ne sont pas enregistrees dans le moteur.
+
+## ACL
+
+Un module peut declarer :
+
+```ts
+acl: {
+  rules: [...],
+  loaders: [...]
+}
+```
+
+Ces declarations ne sont enregistrees que si le runtime a ete configure avec un port ACL.
+
+Si un module declare des rules/loaders ACL sans port ACL, le runtime echoue explicitement.
+
 ## Hooks
 
 Un module peut declarer des hooks :
@@ -129,5 +172,5 @@ Il manque :
 - declaration data ;
 - action definitions ;
 - route guards configurables ;
-- separation du policy engine ;
-- dependency declaration standard.
+- migration complete vers le runtime declaratif ;
+- suppression progressive des registrations imperatives restantes.

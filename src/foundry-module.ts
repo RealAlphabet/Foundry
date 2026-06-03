@@ -1,7 +1,9 @@
 import type { Express, Router } from "express";
 import type { ActionRunner } from "./core/actions/index.js";
 import type { ActionDefinition } from "./core/actions/index.js";
-import type { FoundryObservability } from "./core/observability.js";
+import type { AclResourceLoader, AclRule } from "foundry-acl";
+import type { PolicyDefinition } from "foundry-policy";
+import type { DiagnosticsProvider, FoundryObservability, HealthCheck } from "./core/observability.js";
 
 export interface FoundryRuntime {
   app: Express;
@@ -10,6 +12,7 @@ export interface FoundryRuntime {
   actions: ActionRunner;
   services: Record<string, unknown>;
   repositories: Record<string, unknown>;
+  modules?: FoundryModuleRuntimeRegistry;
 }
 
 export interface FoundryModule {
@@ -18,7 +21,8 @@ export interface FoundryModule {
   dependencies?: FoundryModuleDependency[];
   data?: FoundryModuleDataDefinition;
   actions?: ActionDefinition[];
-  policies?: FoundryModulePolicyDefinition[];
+  policies?: FoundryModulePolicyDeclaration[];
+  acl?: FoundryModuleAclDefinition;
   routes?: FoundryModuleRoutesDefinition;
   observability?: FoundryModuleObservabilityDefinition;
   register(runtime: FoundryRuntime): void | Promise<void>;
@@ -35,11 +39,18 @@ export interface FoundryModuleDataDefinition {
   migrations?: readonly unknown[];
 }
 
-export interface FoundryModulePolicyDefinition {
+export type FoundryModulePolicyDeclaration = PolicyDefinition | FoundryModulePolicyDescriptor;
+
+export interface FoundryModulePolicyDescriptor {
   name: string;
   description?: string;
   configSchema?: unknown;
   factory?: unknown;
+}
+
+export interface FoundryModuleAclDefinition {
+  rules?: readonly AclRule[];
+  loaders?: readonly AclResourceLoader[];
 }
 
 export interface FoundryModuleRoutesDefinition {
@@ -48,7 +59,17 @@ export interface FoundryModuleRoutesDefinition {
 }
 
 export interface FoundryModuleObservabilityDefinition {
-  healthChecks?: readonly string[];
-  diagnostics?: readonly string[];
+  healthChecks?: readonly (string | HealthCheck)[];
+  diagnostics?: readonly (string | DiagnosticsProvider)[];
   metrics?: readonly string[];
+}
+
+export interface FoundryModuleRuntimeRegistry {
+  has(name: string): boolean;
+  list(): FoundryRegisteredModule[];
+}
+
+export interface FoundryRegisteredModule {
+  name: string;
+  version?: string;
 }

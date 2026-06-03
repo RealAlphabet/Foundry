@@ -1,7 +1,8 @@
 import { createApp } from "./api/app.js";
 import type { FoundryModule, FoundryRuntime } from "./foundry-module.js";
+import { FoundryModuleRegistry, isRegisterablePolicyRegistry } from "./foundry-module-registry.js";
 import { ActionPipeline, type ActionAclPipelinePort, type ActionDefinition } from "./core/actions/index.js";
-import type { PolicyEngine } from "foundry-policy";
+import { PolicyRegistry, type PolicyEngine } from "foundry-policy";
 import { createNoopObservability, type FoundryObservability } from "./core/observability.js";
 import {
   AuthenticationService,
@@ -82,6 +83,7 @@ export interface FoundationCoreOptions {
 
 export function createFoundationCore(options: FoundationCoreOptions) {
   const observability = createNoopObservability(options.observability);
+  const policyEngine = options.actions?.policies ?? new PolicyRegistry();
   const sqlite = new SQLiteConnection({ path: options.databasePath });
   const users = new SQLiteUserRepository(sqlite.db);
   const credentials = new SQLitePasswordCredentialRepository(sqlite.db);
@@ -139,7 +141,7 @@ export function createFoundationCore(options: FoundationCoreOptions) {
   const actions = new ActionPipeline({
     observability,
     security,
-    policies: options.actions?.policies,
+    policies: policyEngine,
     acl: options.actions?.acl,
     transactionManager: actionTransactions,
     definitions: [
@@ -221,15 +223,34 @@ export function createFoundationCore(options: FoundationCoreOptions) {
       app.use(path, router);
     }
   };
+  const modules = new FoundryModuleRegistry({
+    runtime,
+    policies: isRegisterablePolicyRegistry(policyEngine) ? policyEngine : undefined,
+    acl: {
+      rules: isRegisterableAclRuleRegistry(options.actions?.acl?.engine) ? options.actions.acl.engine : undefined,
+      loaders: isRegisterableAclResourceLoaderRegistry(options.actions?.acl?.resources) ? options.actions.acl.resources : undefined
+    },
+    providedDependencies: ["foundation-core", "foundry-data", "foundry-policy", "foundry-acl"]
+  });
+  runtime.modules = modules;
 
   return {
     app,
     close: () => sqlite.close(),
     register(module: FoundryModule) {
-      return module.register(runtime);
+      return modules.register(module);
     },
+    modules,
     repositories: runtimeRepositories,
     services: runtimeServices,
     actions
   };
+}
+
+function isRegisterableAclRuleRegistry(value: unknown): value is { register(rule: unknown): void } {
+  return Boolean(value && typeof (value as { register?: unknown }).register === "function");
+}
+
+function isRegisterableAclResourceLoaderRegistry(value: unknown): value is { register(loader: unknown): void } {
+  return Boolean(value && typeof (value as { register?: unknown }).register === "function");
 }
