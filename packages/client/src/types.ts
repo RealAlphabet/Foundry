@@ -128,3 +128,9 @@ export interface RegisterPasskeyInput {
   counter?: number;
   transports?: string[];
 }
+
+export interface CompletePasskeyLoginInput {
+  flowId: string;
+  credentialId: string;
+  payload: unknown;
+}

@@ -4,6 +4,7 @@ import type {
   AuthResponse,
   ClientSession,
   ClientUser,
+  CompletePasskeyLoginInput,
   CompleteChallengeInput,
   CompleteChallengeResponse
 } from "./types.js";
@@ -37,6 +38,27 @@ export class AuthClient {
     const response = await this.http.request<AuthFlowResponse>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password, flowId: options.flowId })
+    }, {
+      allowErrorStatuses: [403, 429]
+    });
+    this.setTokenIfAuthenticated(response);
+    return response;
+  }
+
+  async startPasskeyLogin(): Promise<AuthFlowResponse> {
+    const response = await this.http.request<AuthFlowResponse>("/auth/login/passkey/start", {
+      method: "POST"
+    }, {
+      allowErrorStatuses: [403, 429]
+    });
+    this.setTokenIfAuthenticated(response);
+    return response;
+  }
+
+  async completePasskeyLogin(input: CompletePasskeyLoginInput): Promise<AuthFlowResponse> {
+    const response = await this.http.request<AuthFlowResponse>("/auth/login/passkey/complete", {
+      method: "POST",
+      body: JSON.stringify(input)
     }, {
       allowErrorStatuses: [403, 429]
     });

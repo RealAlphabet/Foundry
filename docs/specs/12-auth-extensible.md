@@ -45,6 +45,13 @@ interface AuthMethodProvider {
   name: string;
   action: string;
   start(input: AuthMethodStartInput): Promise<AuthMethodStartResult>;
+  complete?(input: AuthMethodCompleteInput): Promise<AuthMethodCompleteResult>;
+}
+
+interface AuthMethodRegistry {
+  register(provider: AuthMethodProvider): void;
+  get(name: string): AuthMethodProvider | null;
+  list(): AuthMethodProvider[];
 }
 
 interface AuthFlowHandler {
@@ -74,9 +81,12 @@ Ces interfaces existent dans `foundry-auth`. Elles stabilisent les points d'exte
 
 - `AuthenticationService.register(...)` passe par `PasswordRegistrationProvider`.
 - `AuthenticationService.login(...)` passe par `PasswordLoginProvider`.
+- `AuthenticationService.startPasskeyLogin(...)` et `completePasskeyLogin(...)` passent par `PasskeyLoginProvider`.
 - La verification password passe par `PasswordCredentialVerifier`.
+- Le passkey login cree un challenge serveur puis verifie l'assertion contre ce challenge.
 - L'emission et la revocation de session passent par `SessionIssuer`.
 - `createAuthModule(...)` expose `runtime.services.sessionIssuer`.
+- `createAuthModule(...)` expose `runtime.services.authMethods`.
 - `DefaultSessionIssuer` utilise un TTL par defaut de 30 jours, configurable via `session.ttlMs`.
 - `foundry-oauth2` peut utiliser `SessionIssuer` pour completer un login OAuth2 sur une connexion deja liee.
 

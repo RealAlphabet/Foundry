@@ -212,6 +212,13 @@ Les codes de `regenerated.codes` sont affichables une seule fois.
 Passkeys :
 
 ```ts
+const started = await foundation.auth.startPasskeyLogin();
+await foundation.auth.completePasskeyLogin({
+  flowId: started.flowId,
+  credentialId: "...",
+  payload: webauthnAssertion
+});
+
 const passkeys = await foundation.security.passkeys.list();
 
 await foundation.security.passkeys.register({

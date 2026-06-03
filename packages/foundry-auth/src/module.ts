@@ -25,10 +25,13 @@ import type {
 } from "./core/index.js";
 import {
   AuthenticationService,
+  AuthMethodRegistry,
   BackupCodeService,
   DefaultSessionIssuer,
+  PasskeyLoginProvider,
   PasskeyService,
   PersistentEventBus,
+  type AuthMethodProvider,
   type SessionIssuer,
   SystemClock,
   TotpService
@@ -88,6 +91,7 @@ export interface AuthModuleOptions {
   session?: {
     ttlMs?: number;
   };
+  methods?: AuthMethodProvider[];
   passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
 }
 
@@ -103,6 +107,7 @@ export interface AuthModuleServices {
   backupCodes: BackupCodeService;
   passkeys: PasskeyService;
   sessionIssuer: SessionIssuer;
+  methods: AuthMethodRegistry;
   security: SecurityService;
   events: EventBus;
 }
@@ -123,6 +128,7 @@ export interface AuthModuleRepositories {
 const AUTH_ACTIONS: ActionDefinition[] = [
   { name: "auth.register", consumeFlowOnSuccess: true },
   { name: "auth.login.password", consumeFlowOnSuccess: true },
+  { name: "auth.login.passkey" },
   { name: "auth.session.revoke" },
   { name: "auth.flow.complete", security: false },
   { name: "auth.flow.complete:captcha", security: false },
@@ -155,6 +161,7 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
       runtime.services.backupCodes = services.backupCodes;
       runtime.services.passkeys = services.passkeys;
       runtime.services.sessionIssuer = services.sessionIssuer;
+      runtime.services.authMethods = services.methods;
       runtime.services.security = services.security;
       runtime.services.events = services.events;
 
@@ -245,6 +252,15 @@ function createAuthServices(
     clock,
     { ttlMs: options.session?.ttlMs }
   );
+  const methods = new AuthMethodRegistry(options.methods);
+  methods.register(new PasskeyLoginProvider(
+    passkeys,
+    repositories.passkeys,
+    repositories.authFlows,
+    sessionIssuer,
+    runtime.actions,
+    options.security?.challengeTtlMs
+  ));
   const auth = new AuthenticationService(
     repositories.users,
     repositories.credentials,
@@ -256,10 +272,11 @@ function createAuthServices(
     security,
     passwordPolicy,
     runtime.actions,
-    sessionIssuer
+    sessionIssuer,
+    methods
   );
 
-  return { auth, totp, backupCodes, passkeys, sessionIssuer, security, events: eventBus };
+  return { auth, totp, backupCodes, passkeys, sessionIssuer, methods, security, events: eventBus };
 }
 
 function mountAuthRoutes(

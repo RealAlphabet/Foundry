@@ -38,6 +38,7 @@ Actions declarees par le module :
 ```txt
 auth.register
 auth.login.password
+auth.login.passkey
 auth.session.revoke
 auth.flow.complete
 auth.flow.complete:captcha
@@ -49,7 +50,6 @@ auth.flow.complete:passkey
 Actions ciblees a ajouter ensuite :
 
 ```txt
-auth.login.passkey
 auth.totp.enable
 auth.totp.disable
 auth.passkey.register
@@ -94,6 +94,8 @@ Routes auth pretes a l'emploi optionnelles :
 ```txt
 /auth/register
 /auth/login
+/auth/login/passkey/start
+/auth/login/passkey/complete
 /sessions/*
 /totp/*
 /security/*
@@ -151,6 +153,9 @@ createAuthModule({
   session: {
     ttlMs: 1000 * 60 * 60 * 24 * 30
   },
+  methods: [
+    customAuthMethodProvider
+  ],
   security: {
     policies,
     registry,
@@ -165,6 +170,7 @@ createAuthModule({
 - `passwordPolicy` permet de brancher une politique custom ou les options de `SimplePasswordPolicy`.
 - `passkeys.assertionVerifier` permet de fournir un verifier WebAuthn concret.
 - `session.ttlMs` configure la duree de vie des sessions en millisecondes. Par defaut : 30 jours.
+- `methods` permet d'enregistrer des `AuthMethodProvider` custom. Les providers built-in password sont ajoutes si le dev ne les remplace pas.
 - `security.service` permet de remplacer completement le service de challenges.
 - `security.policies`, `registry`, `flowManager` et `captchaProviders` permettent de composer rate limit, captcha, TOTP, backup codes et passkeys sans modifier les services metier.
 

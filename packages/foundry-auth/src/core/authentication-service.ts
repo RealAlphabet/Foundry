@@ -25,6 +25,7 @@ import type { EventBus } from "./event-bus.js";
 import type { Clock, PasswordHasher, TokenService } from "./ports.js";
 import {
   DefaultSessionIssuer,
+  AuthMethodRegistry,
   PasswordCredentialVerifier,
   PasswordLoginProvider,
   PasswordRegistrationProvider,
@@ -63,8 +64,7 @@ export type { AuthFlowResult, AuthResult } from "./auth-extensibility.js";
 
 export class AuthenticationService {
   private readonly sessionIssuer: SessionIssuer;
-  private readonly passwordRegistration: PasswordRegistrationProvider;
-  private readonly passwordLogin: PasswordLoginProvider;
+  private readonly methods: AuthMethodRegistry;
 
   constructor(
     private readonly users: UserRepository,
@@ -77,33 +77,66 @@ export class AuthenticationService {
     private readonly security: AuthenticationSecurityPort = new NoopSecurityService(),
     private readonly passwordPolicy: PasswordPolicy = new SimplePasswordPolicy(),
     private readonly actions: ActionRunner = new ActionPipeline({ security }),
-    sessionIssuer?: SessionIssuer
+    sessionIssuer?: SessionIssuer,
+    methods?: AuthMethodRegistry
   ) {
     this.sessionIssuer = sessionIssuer ?? new DefaultSessionIssuer(this.users, this.sessions, this.tokens, this.events, this.clock);
-    this.passwordRegistration = new PasswordRegistrationProvider(
-      this.users,
-      this.credentials,
-      this.passwords,
-      this.events,
-      this.passwordPolicy,
-      this.sessionIssuer,
-      this.actions
-    );
-    this.passwordLogin = new PasswordLoginProvider(
-      this.users,
-      this.credentials,
-      new PasswordCredentialVerifier(this.passwords),
-      this.sessionIssuer,
-      this.actions
-    );
+    this.methods = methods ?? new AuthMethodRegistry();
+    if (!this.methods.get("password.register")) {
+      this.methods.register(new PasswordRegistrationProvider(
+        this.users,
+        this.credentials,
+        this.passwords,
+        this.events,
+        this.passwordPolicy,
+        this.sessionIssuer,
+        this.actions
+      ));
+    }
+    if (!this.methods.get("password.login")) {
+      this.methods.register(new PasswordLoginProvider(
+        this.users,
+        this.credentials,
+        new PasswordCredentialVerifier(this.passwords),
+        this.sessionIssuer,
+        this.actions
+      ));
+    }
   }
 
   async register(input: RegisterInput): Promise<AuthFlowResult> {
-    return this.passwordRegistration.start(input);
+    return this.requireMethod<RegisterInput>("password.register").start(input);
   }
 
   async login(input: LoginInput): Promise<AuthFlowResult> {
-    return this.passwordLogin.start(input);
+    return this.requireMethod<LoginInput>("password.login").start(input);
+  }
+
+  startPasskeyLogin(input: { context?: RequestContext; metadata?: Record<string, unknown> } = {}): Promise<AuthFlowResult> {
+    return this.requireMethod("passkey.login").start(input);
+  }
+
+  completePasskeyLogin(input: {
+    flowId: string;
+    credentialId: string;
+    payload: unknown;
+    context?: RequestContext;
+    metadata?: Record<string, unknown>;
+  }): Promise<AuthFlowResult> {
+    const method = this.requireMethod("passkey.login");
+    if (!method.complete) {
+      throw new UnauthorizedError("Passkey login method cannot complete flows");
+    }
+    return method.complete({
+      flowId: input.flowId,
+      context: input.context,
+      metadata: input.metadata,
+      payload: {
+        flowId: input.flowId,
+        credentialId: input.credentialId,
+        payload: input.payload
+      }
+    });
   }
 
   completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult> {
@@ -181,5 +214,17 @@ export class AuthenticationService {
 
   issueSession(input: Parameters<SessionIssuer["issue"]>[0]): Promise<AuthResult> {
     return this.sessionIssuer.issue(input);
+  }
+
+  registerMethod(provider: Parameters<AuthMethodRegistry["register"]>[0]): void {
+    this.methods.register(provider);
+  }
+
+  private requireMethod<TInput extends { flowId?: string; context?: RequestContext; metadata?: Record<string, unknown> }>(name: string) {
+    const method = this.methods.get<TInput>(name);
+    if (!method) {
+      throw new Error(`Auth method is not registered: ${name}`);
+    }
+    return method;
   }
 }

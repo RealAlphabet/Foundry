@@ -24,6 +24,12 @@ const loginSchema = z.object({
   flowId: z.string().uuid().optional()
 });
 
+const passkeyLoginCompleteSchema = z.object({
+  flowId: z.string().uuid(),
+  credentialId: z.string().min(1),
+  payload: z.unknown()
+});
+
 const completeChallengeSchema = z.object({
   type: z.enum(["captcha", "totp", "backup_code", "passkey", "custom"]),
   token: z.string().min(1).optional(),
@@ -60,6 +66,24 @@ export class AuthController {
     const body = loginSchema.parse(req.body);
     const result = await this.auth.login({
       ...body,
+      context: getRequestContext(req)
+    });
+    sendAuthFlowResult(res, result);
+  };
+
+  startPasskeyLogin = async (req: Request, res: Response): Promise<void> => {
+    const result = await this.auth.startPasskeyLogin({
+      context: getRequestContext(req)
+    });
+    sendAuthFlowResult(res, result);
+  };
+
+  completePasskeyLogin = async (req: Request, res: Response): Promise<void> => {
+    const body = passkeyLoginCompleteSchema.parse(req.body);
+    const result = await this.auth.completePasskeyLogin({
+      flowId: body.flowId,
+      credentialId: body.credentialId,
+      payload: body.payload,
       context: getRequestContext(req)
     });
     sendAuthFlowResult(res, result);

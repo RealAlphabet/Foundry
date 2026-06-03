@@ -24,6 +24,8 @@ export function createAuthRoutes(deps: AuthApiDependencies): Router {
 
   router.post("/register", controller.register);
   router.post("/login", controller.login);
+  router.post("/login/passkey/start", controller.startPasskeyLogin);
+  router.post("/login/passkey/complete", controller.completePasskeyLogin);
   router.post("/challenges/:flowId/complete", controller.completeChallenge);
   router.post("/logout", authenticated, controller.logout);
   router.get("/me", authenticated, controller.me);

@@ -24,8 +24,22 @@ Le front doit pouvoir proposer deux experiences :
 Exemple cible cote SDK :
 
 ```ts
-await client.auth.passkeys.autofill();
-await client.auth.passkeys.login();
+const started = await client.auth.startPasskeyLogin();
+const challenge = started.status === "challenge_required"
+  ? started.challenges.find((item) => item.type === "passkey")
+  : null;
+
+const credential = await navigator.credentials.get({
+  publicKey: {
+    challenge: decodeChallenge(challenge.payload.challenge)
+  }
+});
+
+await client.auth.completePasskeyLogin({
+  flowId: started.flowId,
+  credentialId: credential.id,
+  payload: credential
+});
 ```
 
 Le declenchement automatique doit rester non bloquant. Si aucune passkey n'est disponible, le formulaire email/password reste utilisable.

@@ -113,6 +113,51 @@ Si une policy bloque la requete :
 }
 ```
 
+## Login Passkey
+
+Demarrer le challenge serveur :
+
+```txt
+POST /auth/login/passkey/start
+```
+
+Reponse :
+
+```json
+{
+  "status": "challenge_required",
+  "flowId": "uuid",
+  "challenges": [
+    {
+      "type": "passkey",
+      "payload": {
+        "challenge": "server-generated-challenge"
+      }
+    }
+  ],
+  "expiresAt": "2026-06-01T18:05:00.000Z"
+}
+```
+
+Completer avec l'assertion WebAuthn :
+
+```txt
+POST /auth/login/passkey/complete
+```
+
+```json
+{
+  "flowId": "uuid",
+  "credentialId": "credential-id",
+  "payload": {
+    "id": "credential-id",
+    "response": {}
+  }
+}
+```
+
+La reponse authentifiee a la meme forme que `POST /auth/login`.
+
 ## Me
 
 ```txt
