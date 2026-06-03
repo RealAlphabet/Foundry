@@ -69,7 +69,7 @@ La contrainte logique est `providerKey + providerUserId`.
 
 Un subject peut lier plusieurs comptes externes si `providerUserId` differe. Le meme compte externe ne peut pas etre reassigne silencieusement a un autre subject pour la meme `providerKey`.
 
-Les routes Identity continuent a construire `{ type: "user", id: req.user.id }`. Le login OAuth2 n'emet une session Auth que pour un subject `user`, tant que le modele de session Auth reste user-based.
+Les routes Identity continuent a construire `{ type: "user", id }` via `runtime.http.subjectResolver`. Le login OAuth2 n'emet une session Auth que pour un subject `user`, tant que le modele de session Auth reste user-based.
 
 `loginEnabled` est persiste. Une connexion OAuth2 peut donc etre autorisee pour lier un compte sans etre autorisee pour se connecter.
 

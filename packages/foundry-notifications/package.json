@@ -1,0 +1,12 @@
+{
+  "name": "foundry-notifications",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-notifications/src/index.js",
+  "types": "dist/packages/foundry-notifications/src/index.d.ts",
+  "private": true,
+  "dependencies": {
+    "better-sqlite3": "^11.9.1",
+    "foundation-core": "0.1.0"
+  }
+}

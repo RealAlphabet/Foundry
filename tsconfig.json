@@ -36,6 +36,9 @@
       "foundry-governance": [
         "packages/foundry-governance/src/index.ts"
       ],
+      "foundry-notifications": [
+        "packages/foundry-notifications/src/index.ts"
+      ],
       "foundry-auth": [
         "packages/foundry-auth/src/index.ts"
       ],

@@ -24,20 +24,25 @@ foundry.app.listen(Number(process.env.PORT ?? 3000));
 
 ```ts
 import express from "express";
-import { requireAuth } from "foundry-auth";
+import { requireHttpSubject } from "foundation-core";
 
 const app = express();
 
 app.use(express.json());
 app.use("/foundry", foundry.app);
 
-app.get("/api/private", requireAuth(foundry.authModule.services!.auth), (req, res) => {
+app.get("/api/private", foundry.runtime.http.authGuard!, (req, res) => {
+  const current = requireHttpSubject(req, foundry.runtime.http.subjectResolver!);
+
   res.json({
-    userId: req.user!.id,
-    sessionId: req.session!.id
+    subject: current.subject,
+    actor: current.actor,
+    sessionId: current.sessionId
   });
 });
 ```
+
+`req.user` est un detail interne du module Auth. Le code applicatif et les modules metier doivent preferer `runtime.http.subjectResolver`.
 
 Les routes Identity sont alors disponibles sous :
 

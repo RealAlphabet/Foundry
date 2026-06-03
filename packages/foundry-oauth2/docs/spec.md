@@ -60,7 +60,7 @@ La contrainte logique est `providerKey + providerUserId`.
 
 Un subject peut lier plusieurs comptes externes si les `providerUserId` different. Un meme compte externe ne peut pas etre deplace silencieusement vers un autre subject.
 
-Les routes Identity construisent encore `{ type: "user", id: req.user.id }`. Le login OAuth2 refuse les subjects non `user` tant que Foundry Auth emet des sessions user-based.
+Les routes Identity construisent encore `{ type: "user", id }` via `runtime.http.subjectResolver`. Le login OAuth2 refuse les subjects non `user` tant que Foundry Auth emet des sessions user-based.
 
 ## Actions
 

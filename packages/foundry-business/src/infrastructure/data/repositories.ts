@@ -1,5 +1,4 @@
 import type { DataStore } from "foundry-data";
-import { addMinorUnits } from "../../core/amounts.js";
 import type {
   BusinessReadModelRepository,
   CurrencyRepository,
@@ -87,6 +86,12 @@ import {
   mapSubscriptionRecord,
   mapWalletRecord
 } from "./mappers.js";
+import { DataCurrencyRepository, DataPlanRepository, DataPriceRepository, DataProductRepository } from "./repositories/catalog.js";
+import { DataLedgerRepository, DataWalletRepository } from "./repositories/ledger.js";
+import { idempotencyId, normalizeBusinessLimit, now } from "./repository-utils.js";
+
+export { DataCurrencyRepository, DataPlanRepository, DataPriceRepository, DataProductRepository } from "./repositories/catalog.js";
+export { DataLedgerRepository, DataWalletRepository } from "./repositories/ledger.js";
 
 export interface DataBusinessCatalogRepositories {
   currencies: CurrencyRepository;
@@ -182,246 +187,6 @@ export function createDataBusinessReadModelRepositories(data: DataStore): DataBu
   return {
     readModels: new DataBusinessReadModelRepository(data)
   };
-}
-
-export class DataCurrencyRepository implements CurrencyRepository {
-  constructor(private readonly data: DataStore) {}
-
-  async create(input: Omit<Currency, "id" | "createdAt">): Promise<Currency> {
-    return this.data.repo(businessCurrencyEntity).create({
-      ...input,
-      createdAt: now()
-    });
-  }
-
-  async findById(id: string): Promise<Currency | null> {
-    return this.data.repo(businessCurrencyEntity).findById(id);
-  }
-
-  async findByCode(code: string): Promise<Currency | null> {
-    const rows = await this.data.repo(businessCurrencyEntity).list({
-      where: { code },
-      limit: 1
-    });
-    return rows[0] ?? null;
-  }
-
-  async list(): Promise<Currency[]> {
-    return this.data.repo(businessCurrencyEntity).list({
-      orderBy: [{ field: "code", direction: "asc" }]
-    });
-  }
-}
-
-export class DataWalletRepository implements WalletRepository {
-  constructor(private readonly data: DataStore) {}
-
-  async create(owner: SubjectReference): Promise<Wallet> {
-    return this.data.repo(businessWalletEntity).create({
-      owner,
-      createdAt: now()
-    });
-  }
-
-  async findById(id: string): Promise<Wallet | null> {
-    return this.data.repo(businessWalletEntity).findById(id);
-  }
-
-  async listByOwner(owner: SubjectReference): Promise<Wallet[]> {
-    return this.data.repo(businessWalletEntity).list({
-      where: { owner },
-      orderBy: [{ field: "createdAt", direction: "asc" }]
-    });
-  }
-}
-
-export class DataLedgerRepository implements LedgerRepository {
-  constructor(private readonly data: DataStore) {}
-
-  async transact(input: {
-    transaction: Omit<LedgerTransaction, "id" | "createdAt">;
-    entries: Array<Omit<LedgerEntry, "id" | "transactionId" | "createdAt">>;
-    allowNegativeBalances?: boolean;
-  }): Promise<{ transaction: LedgerTransaction; entries: LedgerEntry[] }> {
-    if (input.transaction.idempotencyKey) {
-      const existing = await this.findTransactionByIdempotencyKey(input.transaction.idempotencyKey);
-      if (existing) return existing;
-    }
-
-    const transaction = await this.data.repo(businessLedgerTransactionEntity).create({
-      reason: input.transaction.reason,
-      idempotencyKey: input.transaction.idempotencyKey ?? null,
-      referenceType: input.transaction.referenceType ?? null,
-      referenceId: input.transaction.referenceId ?? null,
-      createdAt: now()
-    });
-
-    const entries: LedgerEntry[] = [];
-    for (const raw of input.entries) {
-      const entry = await this.data.repo(businessLedgerEntryEntity).create({
-        transactionId: transaction.id,
-        walletId: raw.walletId,
-        currencyId: raw.currencyId,
-        amount: raw.amount,
-        createdAt: now()
-      });
-
-      const current = await this.findBalance(raw.walletId, raw.currencyId);
-      const next = addMinorUnits(current?.amount ?? "0", raw.amount);
-      if (!input.allowNegativeBalances && BigInt(next) < 0n) {
-        throw new Error("negative_balance_not_allowed");
-      }
-      if (current) {
-        await this.data.repo(businessBalanceEntity).update(current.id, { amount: next });
-      } else {
-        await this.data.repo(businessBalanceEntity).create({
-          id: balanceId(raw.walletId, raw.currencyId),
-          walletId: raw.walletId,
-          currencyId: raw.currencyId,
-          amount: next
-        });
-      }
-      entries.push(mapLedgerEntryRecord(entry));
-    }
-
-    return { transaction: mapLedgerTransactionRecord(transaction), entries };
-  }
-
-  async listTransactions(): Promise<LedgerTransaction[]> {
-    const records = await this.data.repo(businessLedgerTransactionEntity).list({
-      orderBy: [{ field: "createdAt", direction: "desc" }]
-    });
-    return records.map(mapLedgerTransactionRecord);
-  }
-
-  async listBalances(walletId: string): Promise<Balance[]> {
-    const records = await this.data.repo(businessBalanceEntity).list({
-      where: { walletId },
-      orderBy: [{ field: "currencyId", direction: "asc" }]
-    });
-    return records.map(mapBalanceRecord);
-  }
-
-  async listBalancesByOwner(owner: SubjectReference): Promise<Balance[]> {
-    const wallets = await new DataWalletRepository(this.data).listByOwner(owner);
-    const balances = await Promise.all(wallets.map((wallet) => this.listBalances(wallet.id)));
-    return balances.flat();
-  }
-
-  private async findBalance(walletId: string, currencyId: string): Promise<BalanceRecord | null> {
-    const rows = await this.data.repo(businessBalanceEntity).list({
-      where: { walletId, currencyId },
-      limit: 1
-    });
-    return rows[0] ?? null;
-  }
-
-  private async findTransactionByIdempotencyKey(
-    idempotencyKey: string
-  ): Promise<{ transaction: LedgerTransaction; entries: LedgerEntry[] } | null> {
-    const rows = await this.data.repo(businessLedgerTransactionEntity).list({
-      where: { idempotencyKey },
-      limit: 1
-    });
-    const transaction = rows[0];
-    if (!transaction) return null;
-    const entries = await this.data.repo(businessLedgerEntryEntity).list({
-      where: { transactionId: transaction.id },
-      orderBy: [{ field: "createdAt", direction: "asc" }]
-    });
-    return {
-      transaction: mapLedgerTransactionRecord(transaction),
-      entries: entries.map(mapLedgerEntryRecord)
-    };
-  }
-}
-
-export class DataProductRepository implements ProductRepository {
-  constructor(private readonly data: DataStore) {}
-
-  async create(input: Omit<Product, "id" | "createdAt">): Promise<Product> {
-    const record = await this.data.repo(businessProductEntity).create({
-      key: input.key,
-      displayName: input.displayName,
-      grantsJson: input.grants,
-      acquisitionOptionsJson: input.acquisitionOptions ?? null,
-      policiesJson: input.policies ?? null,
-      createdAt: now()
-    });
-    return mapProductRecord(record);
-  }
-
-  async findById(id: string): Promise<Product | null> {
-    const record = await this.data.repo(businessProductEntity).findById(id);
-    return record ? mapProductRecord(record) : null;
-  }
-
-  async list(): Promise<Product[]> {
-    const records = await this.data.repo(businessProductEntity).list({
-      orderBy: [{ field: "createdAt", direction: "desc" }]
-    });
-    return records.map(mapProductRecord);
-  }
-}
-
-export class DataPriceRepository implements PriceRepository {
-  constructor(private readonly data: DataStore) {}
-
-  async create(input: Omit<Price, "id" | "createdAt">): Promise<Price> {
-    return this.data.repo(businessPriceEntity).create({
-      ...input,
-      createdAt: now()
-    });
-  }
-
-  async findById(id: string): Promise<Price | null> {
-    return this.data.repo(businessPriceEntity).findById(id);
-  }
-
-  async findByKey(key: string): Promise<Price | null> {
-    const rows = await this.data.repo(businessPriceEntity).list({
-      where: { key },
-      limit: 1
-    });
-    return rows[0] ?? null;
-  }
-
-  async list(): Promise<Price[]> {
-    return this.data.repo(businessPriceEntity).list({
-      orderBy: [{ field: "key", direction: "asc" }]
-    });
-  }
-}
-
-export class DataPlanRepository implements PlanRepository {
-  constructor(private readonly data: DataStore) {}
-
-  async create(input: Omit<Plan, "id" | "createdAt">): Promise<Plan> {
-    const record = await this.data.repo(businessPlanEntity).create({
-      key: input.key,
-      groupKey: input.groupKey ?? null,
-      displayName: input.displayName,
-      priceCurrencyId: input.priceCurrencyId ?? null,
-      priceAmount: input.priceAmount ?? null,
-      durationDays: input.durationDays ?? null,
-      grantsJson: input.grants,
-      policiesJson: input.policies ?? null,
-      createdAt: now()
-    });
-    return mapPlanRecord(record);
-  }
-
-  async findById(id: string): Promise<Plan | null> {
-    const record = await this.data.repo(businessPlanEntity).findById(id);
-    return record ? mapPlanRecord(record) : null;
-  }
-
-  async list(): Promise<Plan[]> {
-    const records = await this.data.repo(businessPlanEntity).list({
-      orderBy: [{ field: "createdAt", direction: "desc" }]
-    });
-    return records.map(mapPlanRecord);
-  }
 }
 
 export class DataInventoryRepository implements InventoryRepository {
@@ -869,23 +634,4 @@ export class DataBusinessReadModelRepository implements BusinessReadModelReposit
       policyDenialsByAction
     };
   }
-}
-
-function now(): string {
-  return new Date().toISOString();
-}
-
-function idempotencyId(scope: string, key: string): string {
-  return `${encodeURIComponent(scope)}:${encodeURIComponent(key)}`;
-}
-
-function balanceId(walletId: string, currencyId: string): string {
-  return `${encodeURIComponent(walletId)}:${encodeURIComponent(currencyId)}`;
-}
-
-function normalizeBusinessLimit(limit: number | undefined): number {
-  if (!Number.isInteger(limit) || limit === undefined || limit < 1) {
-    return 100;
-  }
-  return Math.min(limit, 500);
 }

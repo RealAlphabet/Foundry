@@ -1,4 +1,5 @@
-import type { EntityId, Notification, NotificationChannel, SubjectReference } from "../types/index.js";
+import type { EntityId, SubjectReference } from "foundation-core";
+import type { Notification, NotificationChannel } from "./types.js";
 
 export interface NewNotification {
   recipient?: SubjectReference;
@@ -11,3 +12,4 @@ export interface NotificationRepository {
   create(input: NewNotification): Promise<Notification>;
   markSent(id: EntityId, sentAt?: string): Promise<Notification>;
 }
+

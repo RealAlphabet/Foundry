@@ -42,7 +42,8 @@ Les owners et subjects sont des references structurees :
 const subject = { type: "user", id: userId };
 ```
 
-Les routes utilisateur creent automatiquement ce subject depuis `req.user.id`.
+Les routes utilisateur creent automatiquement ce subject via `runtime.http.subjectResolver`.
+Dans le preset Identity, ce resolver transforme la session Auth en `{ type: "user", id }`.
 
 Les repositories SQLite stockent ces references dans des colonnes indexables :
 
@@ -492,7 +493,7 @@ await business.services.subscriptions.expireDue({ limit: 100 });
 
 Cela passe les subscriptions actives expirees en `expired` et emet `subscription.expired`.
 
-Les routes utilisateur verifient que la subscription appartient au subject courant derive de `req.user.id`.
+Les routes utilisateur verifient que la subscription appartient au subject courant derive de `runtime.http.subjectResolver`.
 
 ## Pagination cursor-based
 

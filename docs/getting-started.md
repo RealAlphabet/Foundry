@@ -55,19 +55,24 @@ Les workspaces exposent les packages Foundry en local. Un produit externe peut l
 
 ```ts
 import express from "express";
-import { requireAuth } from "foundry-auth";
+import { requireHttpSubject } from "foundation-core";
 
 const app = express();
 
 app.use("/foundry", foundry.app);
 
-app.post("/api/projects", requireAuth(foundry.authModule.services!.auth), async (req, res) => {
+app.post("/api/projects", foundry.runtime.http.authGuard!, async (req, res) => {
+  const current = requireHttpSubject(req, foundry.runtime.http.subjectResolver!);
+
   res.status(201).json({
-    owner: { type: "user", id: req.user!.id },
+    owner: current.subject,
     name: req.body.name
   });
 });
 ```
+
+Dans le preset Identity, `foundry-auth` branche `runtime.http.authGuard` et `runtime.http.subjectResolver`.
+Les modules metier consomment ce contrat HTTP generique : ils ne dependent pas directement de `foundry-auth`.
 
 ## Lire Ensuite
 

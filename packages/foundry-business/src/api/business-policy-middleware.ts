@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { requireHttpSubject, type HttpSubjectResolver } from "foundation-core";
 import { BusinessError, type BusinessServices } from "../core/services.js";
 import type { BusinessPolicyAction, BusinessRoutePolicyTargetValue } from "../core/policies.js";
 import type { BusinessRepositories } from "../core/repositories.js";
@@ -11,13 +12,14 @@ export interface RequireBusinessPolicyOptions {
   action?: BusinessPolicyAction;
   target?: BusinessRoutePolicyTargetValue | ((req: Request) => BusinessRoutePolicyTargetValue);
   subject?: (req: Request) => SubjectReference;
+  subjectResolver?: HttpSubjectResolver;
   metadata?: Record<string, unknown> | ((req: Request) => Record<string, unknown>);
 }
 
 export function requireBusinessPolicy(options: RequireBusinessPolicyOptions) {
   return async (req: Request, _res: Response, next: NextFunction) => {
     try {
-      const subject = options.subject ? options.subject(req) : userSubjectFromRequest(req);
+      const subject = resolveSubject(req, options);
       const target = typeof options.target === "function"
         ? options.target(req)
         : options.target ?? { id: `${req.method} ${req.path}`, key: req.route?.path?.toString() };
@@ -68,9 +70,12 @@ export function requireBusinessPolicy(options: RequireBusinessPolicyOptions) {
   };
 }
 
-function userSubjectFromRequest(req: Request): SubjectReference {
-  if (!req.user?.id) {
-    throw new BusinessError("Authenticated user is required", "business_policy_subject_required", 401);
+function resolveSubject(req: Request, options: RequireBusinessPolicyOptions): SubjectReference {
+  if (options.subject) {
+    return options.subject(req);
   }
-  return { type: "user", id: req.user.id };
+  if (options.subjectResolver) {
+    return requireHttpSubject(req, options.subjectResolver).subject;
+  }
+  throw new BusinessError("Business policy subject resolver is required", "business_policy_subject_resolver_required", 500);
 }

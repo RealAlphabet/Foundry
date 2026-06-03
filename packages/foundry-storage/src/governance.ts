@@ -51,7 +51,7 @@ export const storageGovernanceResources: GovernanceResourceDescriptor[] = [
       }
     ],
     privacy: { subjectRefs: [subjectPrivacy("owner", "delete_or_reassign")] },
-    metrics: [{ key: "storage.objects.total", source: "foundry-storage.diagnostics" }]
+    metrics: [{ key: "storage.objects.total", source: "observability.diagnostics.foundry-storage" }]
   },
   {
     key: "storage.upload_session",
@@ -67,6 +67,6 @@ export const storageGovernanceResources: GovernanceResourceDescriptor[] = [
     },
     mutations: [{ type: "readonly", reason: "Upload sessions are controlled by upload actions." }],
     privacy: { subjectRefs: [subjectPrivacy("subject", "delete")] },
-    metrics: [{ key: "storage.upload_sessions.active", source: "foundry-storage.diagnostics" }]
+    metrics: [{ key: "storage.upload_sessions.active", source: "observability.diagnostics.foundry-storage" }]
   }
 ];

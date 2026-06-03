@@ -32,6 +32,7 @@ Cet index est la porte d'entree. Les details vivent dans le package responsable.
 - [Foundry Events](../packages/foundry-events/README.md)
 - [Foundry Observability](../packages/foundry-observability/README.md)
 - [Foundry Governance](../packages/foundry-governance/README.md)
+- [Foundry Notifications](../packages/foundry-notifications/README.md)
 - [Foundry Business](../packages/foundry-business/README.md)
 - [Foundry Storage](../packages/foundry-storage/README.md)
 - [Business Client](../packages/foundry-business-client/README.md)
@@ -39,4 +40,4 @@ Cet index est la porte d'entree. Les details vivent dans le package responsable.
 
 ## Regle De Rangement
 
-Une doc reste a la racine seulement si elle explique la plateforme ou le kernel. Une doc qui explique Auth, OAuth2, Business, Storage, Data, ACL, Policy, Events ou Observability doit vivre dans le package correspondant.
+Une doc reste a la racine seulement si elle explique la plateforme ou le kernel. Une doc qui explique Auth, OAuth2, Business, Storage, Notifications, Data, ACL, Policy, Events ou Observability doit vivre dans le package correspondant.

@@ -1,4 +1,4 @@
-import type { DataStore, EntityRecord, JsonValue } from "foundry-data";
+import type { DataStore, JsonValue } from "foundry-data";
 import type {
   ActionTransactionManager,
   EventQuery,
@@ -52,6 +52,21 @@ import {
   authTotpSecretEntity,
   authUserEntity
 } from "../../entities.js";
+import {
+  mapAuthFlowRecord,
+  mapBackupCodeRecord,
+  mapEventRecord,
+  mapPasskeyRecord,
+  mapPasswordCredential,
+  mapSessionRecord,
+  mapTotpSecretRecord,
+  mapUserRecord,
+  type AuthFlowRecord,
+  type PasswordCredentialRecord,
+  type PreviewDecision,
+  type RateLimitRecord,
+  type TotpSecretRecord
+} from "./mappers.js";
 
 const RATE_LIMIT_TOKEN_SCALE = 1000;
 
@@ -626,115 +641,6 @@ export class DataRateLimitStore implements RateLimitStore {
     });
     return rows[0] ?? null;
   }
-}
-
-type PasswordCredentialRecord = EntityRecord<typeof authPasswordCredentialEntity>;
-type UserRecord = EntityRecord<typeof authUserEntity>;
-type SessionRecord = EntityRecord<typeof authSessionEntity>;
-type TotpSecretRecord = EntityRecord<typeof authTotpSecretEntity>;
-type PasskeyRecord = EntityRecord<typeof authPasskeyEntity>;
-type BackupCodeRecord = EntityRecord<typeof authBackupCodeEntity>;
-type EventRecord = EntityRecord<typeof authEventEntity>;
-type AuthFlowRecord = EntityRecord<typeof authFlowEntity>;
-type RateLimitRecord = EntityRecord<typeof authRateLimitEntity>;
-
-type PreviewDecision = RateLimitDecision & {
-  key: string;
-  tokensAfterConsume: number;
-};
-
-function mapUserRecord(record: UserRecord): User {
-  return {
-    id: record.id,
-    email: record.email,
-    username: record.username,
-    displayName: record.displayName,
-    avatarUrl: record.avatarUrl ?? undefined,
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt ?? record.createdAt
-  };
-}
-
-function mapSessionRecord(record: SessionRecord): Session {
-  return {
-    id: record.id,
-    userId: record.userId,
-    tokenHash: record.tokenHash,
-    userAgent: record.userAgent ?? undefined,
-    ipAddress: record.ipAddress ?? undefined,
-    createdAt: record.createdAt,
-    expiresAt: record.expiresAt,
-    revokedAt: record.revokedAt ?? undefined
-  };
-}
-
-function mapPasswordCredential(record: PasswordCredentialRecord): PasswordCredential {
-  return {
-    userId: record.userId,
-    passwordHash: record.passwordHash,
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt ?? record.createdAt
-  };
-}
-
-function mapEventRecord(record: EventRecord): FoundationEvent {
-  return {
-    id: record.id,
-    actorId: record.actorId ?? undefined,
-    type: record.type,
-    payload: record.payloadJson,
-    createdAt: record.createdAt
-  };
-}
-
-function mapTotpSecretRecord(record: TotpSecretRecord): TotpSecret {
-  return {
-    userId: record.userId,
-    secretEncrypted: record.secretEncrypted,
-    enabledAt: record.enabledAt ?? record.createdAt
-  };
-}
-
-function mapPasskeyRecord(record: PasskeyRecord): Passkey {
-  return {
-    id: record.id,
-    userId: record.userId,
-    credentialId: record.credentialId,
-    publicKey: record.publicKey,
-    counter: record.counter,
-    name: record.name ?? "Passkey",
-    transports: record.transports ?? [],
-    createdAt: record.createdAt,
-    lastUsedAt: record.lastUsedAt ?? undefined
-  };
-}
-
-function mapBackupCodeRecord(record: BackupCodeRecord): BackupCode {
-  return {
-    id: record.id,
-    userId: record.userId,
-    codeHash: record.codeHash,
-    createdAt: record.createdAt,
-    usedAt: record.usedAt ?? undefined,
-    revokedAt: record.revokedAt ?? undefined
-  };
-}
-
-function mapAuthFlowRecord(record: AuthFlowRecord): AuthFlow {
-  return {
-    id: record.id,
-    action: record.action,
-    subjectKey: record.subjectKey,
-    status: record.status,
-    challenges: record.challenges as unknown as AuthFlow["challenges"],
-    completedChallenges: record.completedChallenges as unknown as AuthFlow["completedChallenges"],
-    attempts: record.attempts,
-    maxAttempts: record.maxAttempts,
-    createdAt: record.createdAt,
-    expiresAt: record.expiresAt,
-    completedAt: record.completedAt ?? undefined,
-    context: record.contextJson as AuthFlow["context"]
-  };
 }
 
 function challengeMatchesCompleted(

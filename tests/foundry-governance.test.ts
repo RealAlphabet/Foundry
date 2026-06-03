@@ -85,12 +85,21 @@ test("modules declare initial governance resources", () => {
 
   const ledger = registry.get("business.ledger.transaction");
   assert.equal(ledger?.mutations?.[0]?.type, "readonly");
+  assert.equal(ledger?.fields?.idempotencyKey?.update, false);
+  assert.equal(ledger?.metrics?.[0]?.source, "repository.readModel.business.diagnostics");
 
   const subscription = registry.get("business.subscription");
   assert.ok(subscription?.transitions?.some((transition) => transition.key === "renew"));
   assert.ok(subscription?.transitions?.some((transition) => transition.key === "cancel_at_period_end"));
   assert.ok(subscription?.transitions?.some((transition) => transition.key === "cancel"));
   assert.equal(subscription?.mutations?.[0]?.type, "readonly");
+
+  const giftCard = registry.get("business.gift_card");
+  assert.equal(giftCard?.fields?.code?.read, false);
+  assert.equal(giftCard?.fields?.codeHash?.encrypted, true);
+
+  const storageObject = registry.get("storage.object");
+  assert.equal(storageObject?.metrics?.[0]?.source, "observability.diagnostics.foundry-storage");
 });
 
 function readonlyResource(key: string): GovernanceResourceDescriptor {

@@ -32,20 +32,8 @@ export class SQLiteConnection {
         created_at TEXT NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS notifications (
-        id TEXT PRIMARY KEY,
-        recipient_type TEXT,
-        recipient_id TEXT,
-        channel TEXT NOT NULL,
-        subject TEXT,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        sent_at TEXT
-      );
-
       CREATE INDEX IF NOT EXISTS idx_events_actor_id ON events(actor_id);
       CREATE INDEX IF NOT EXISTS idx_events_type ON events(type);
-      CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_type, recipient_id);
     `);
   }
 }

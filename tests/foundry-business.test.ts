@@ -55,10 +55,9 @@ async function balanceAmount(services: ReturnType<typeof setup>["services"], wal
   return balance?.amount ?? "0";
 }
 
-async function runMiddleware(middleware: RequestHandler, userLike: { id: string }): Promise<unknown> {
+async function runMiddleware(middleware: RequestHandler): Promise<unknown> {
   return new Promise((resolve) => {
     const req = {
-      user: userLike,
       method: "GET",
       path: "/reports",
       route: { path: "/reports" }
@@ -998,22 +997,39 @@ test("business route policy middleware protects application routes", async () =>
     services,
     repositories: business,
     policies: { refs: [{ name: "subject.has-entitlement", config: { key: "Premium" } }] },
-    target: { id: "GET /reports", key: "reports.read" }
+    target: { id: "GET /reports", key: "reports.read" },
+    subjectResolver: () => ({ subject: user() })
   });
   const deniedMiddleware = requireBusinessPolicy({
     services,
     repositories: business,
     policies: { refs: [{ name: "subject.has-entitlement", config: { key: "Admin" } }] },
-    target: { id: "GET /admin", key: "admin.read" }
+    target: { id: "GET /admin", key: "admin.read" },
+    subjectResolver: () => ({ subject: user() })
   });
 
-  const allowedError = await runMiddleware(middleware, { id: "user-1" });
+  const allowedError = await runMiddleware(middleware);
   assert.equal(allowedError, undefined);
 
-  const deniedError = await runMiddleware(deniedMiddleware, { id: "user-1" });
+  const deniedError = await runMiddleware(deniedMiddleware);
   assert.equal((deniedError as { code?: string }).code, "subject_missing_entitlement");
   assert.equal((deniedError as { statusCode?: number }).statusCode, 403);
   assert.ok((await business.outbox.listPending()).some((event) => event.type === "business.policy.denied"));
+  core.close();
+});
+
+test("business route policy middleware requires explicit subject resolution", async () => {
+  const { core, business, services } = setup();
+  const middleware = requireBusinessPolicy({
+    services,
+    repositories: business,
+    policies: { refs: [{ name: "subject.has-entitlement", config: { key: "Premium" } }] },
+    target: { id: "GET /reports", key: "reports.read" }
+  });
+
+  const error = await runMiddleware(middleware);
+  assert.equal((error as { code?: string }).code, "business_policy_subject_resolver_required");
+  assert.equal((error as { statusCode?: number }).statusCode, 500);
   core.close();
 });
 

@@ -36,10 +36,12 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
     displayName: "Currency",
     source: { type: "data.entity", entity: businessCurrencyEntity },
     fields: {
+      id: { read: true, update: false },
       code: { read: true, update: false },
       displayName: { read: true, update: true },
       decimals: { read: true, update: false },
-      transferable: { read: true, update: true }
+      transferable: { read: true, update: true },
+      createdAt: { read: true, update: false }
     },
     mutations: [{ type: "data.patch", allowedFields: ["displayName", "transferable"] }]
   },
@@ -49,6 +51,7 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
     displayName: "Wallet",
     source: { type: "data.entity", entity: businessWalletEntity },
     fields: {
+      id: { read: true, update: false },
       owner: { read: true, update: false, subjectRef: true }
     },
     mutations: [{ type: "readonly", reason: "Wallet ownership is changed through domain services only." }],
@@ -59,22 +62,43 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
     module: moduleName,
     displayName: "Balance",
     source: { type: "data.entity", entity: businessBalanceEntity },
+    fields: {
+      walletId: { read: true, update: false },
+      currencyId: { read: true, update: false },
+      amount: { read: true, update: false }
+    },
     mutations: [{ type: "readonly", reason: "Balances are derived from ledger entries." }],
-    readModels: [{ key: "business.balances.by_subject", description: "Balances grouped by subject wallets." }]
+    readModels: [{ key: "business.balances.by_subject", description: "Balances grouped by subject wallets.", source: "business.read_models.balancesBySubject" }]
   },
   {
     key: "business.ledger.transaction",
     module: moduleName,
     displayName: "Ledger Transaction",
     source: { type: "data.entity", entity: businessLedgerTransactionEntity },
+    fields: {
+      id: { read: true, update: false },
+      reason: { read: true, update: false },
+      idempotencyKey: { read: true, update: false },
+      referenceType: { read: true, update: false },
+      referenceId: { read: true, update: false },
+      createdAt: { read: true, update: false }
+    },
     mutations: [{ type: "readonly", reason: "Ledger transactions are immutable accounting records." }],
-    metrics: [{ key: "business.ledger.transactions.recent", source: "business.read_models.diagnostics" }]
+    metrics: [{ key: "business.ledger.transactions.recent", source: "repository.readModel.business.diagnostics" }]
   },
   {
     key: "business.ledger.entry",
     module: moduleName,
     displayName: "Ledger Entry",
     source: { type: "data.entity", entity: businessLedgerEntryEntity },
+    fields: {
+      id: { read: true, update: false },
+      transactionId: { read: true, update: false },
+      walletId: { read: true, update: false },
+      currencyId: { read: true, update: false },
+      amount: { read: true, update: false },
+      createdAt: { read: true, update: false }
+    },
     mutations: [{ type: "readonly", reason: "Ledger entries are immutable accounting records." }]
   },
   {
@@ -174,7 +198,7 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
     },
     mutations: [{ type: "readonly", reason: "Entitlements are granted and revoked through domain services." }],
     privacy: { subjectRefs: [subjectPrivacy("subject", "retain")] },
-    readModels: [{ key: "business.entitlements.active", description: "Active entitlements by subject." }]
+    readModels: [{ key: "business.entitlements.active", description: "Active entitlements by subject.", source: "business.read_models.activeEntitlements" }]
   },
   {
     key: "business.quote",
@@ -235,7 +259,7 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
       }
     ],
     privacy: { subjectRefs: [subjectPrivacy("subject", "cancel_then_retain")] },
-    readModels: [{ key: "business.subscriptions.active", description: "Active subscriptions by subject." }]
+    readModels: [{ key: "business.subscriptions.active", description: "Active subscriptions by subject.", source: "business.read_models.activeSubscriptions" }]
   },
   {
     key: "business.coupon",
@@ -255,7 +279,7 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
         mutation: { type: "runtime.action", action: businessActionNames.couponRedeem }
       }
     ],
-    readModels: [{ key: "business.coupon.redemption_stats", description: "Coupon redemption counts and per-subject stats." }]
+    readModels: [{ key: "business.coupon.redemption_stats", description: "Coupon redemption counts and per-subject stats.", source: "business.read_models.couponStats" }]
   },
   {
     key: "business.coupon.redemption",
@@ -275,6 +299,7 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
     source: { type: "data.entity", entity: businessGiftCardEntity },
     fields: {
       code: { read: false, update: false },
+      codeHash: { read: false, update: false, encrypted: true },
       couponId: { read: true, update: false },
       prepaidValue: { read: true, update: false },
       policiesJson: { read: true, update: true },

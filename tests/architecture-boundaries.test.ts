@@ -13,7 +13,8 @@ test("foundation-core does not import feature modules", async () => {
     "foundry-oauth2",
     "foundry-business",
     "foundry-storage",
-    "foundry-identity"
+    "foundry-identity",
+    "foundry-notifications"
   ];
   const violations: string[] = [];
 
@@ -38,7 +39,9 @@ test("foundation-core does not contain identity primitives", async () => {
     /\bPasskey\b/,
     /\bSessionRepository\b/,
     /\bUserRepository\b/,
-    /\bUnauthorizedError\b/
+    /\bUnauthorizedError\b/,
+    /\bNotificationRepository\b/,
+    /\bNotificationService\b/
   ];
   const violations: string[] = [];
 
@@ -61,7 +64,8 @@ test("cross-cutting packages do not import feature modules", async () => {
     "foundry-oauth2",
     "foundry-business",
     "foundry-storage",
-    "foundry-identity"
+    "foundry-identity",
+    "foundry-notifications"
   ];
   const violations: string[] = [];
 
@@ -72,6 +76,25 @@ test("cross-cutting packages do not import feature modules", async () => {
       for (const imported of importsFrom(source)) {
         if (forbiddenModules.includes(imported)) {
           violations.push(`${relative(file)} imports ${imported}`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+test("business and storage do not import foundry-auth", async () => {
+  const packages = ["foundry-business", "foundry-storage"];
+  const violations: string[] = [];
+
+  for (const packageName of packages) {
+    const files = await listFiles(path.join(root, "packages", packageName, "src"));
+    for (const file of files) {
+      const source = await readFile(file, "utf8");
+      for (const imported of importsFrom(source)) {
+        if (imported === "foundry-auth") {
+          violations.push(`${relative(file)} imports foundry-auth`);
         }
       }
     }

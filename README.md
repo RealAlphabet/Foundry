@@ -18,6 +18,7 @@ Le package racine `foundation-core` est volontairement un kernel : il orchestre 
 | `foundry-events` | Contrats EventBus, outbox, dispatcher | [docs](packages/foundry-events/README.md) |
 | `foundry-observability` | Logger, metrics, tracer, health, diagnostics | [docs](packages/foundry-observability/README.md) |
 | `foundry-governance` | Descriptors declaratifs pour Admin, Privacy, mutations, transitions et ressources sensibles | [docs](packages/foundry-governance/README.md) |
+| `foundry-notifications` | Notifications, repositories et adapters de transport futurs | [docs](packages/foundry-notifications/README.md) |
 | `foundry-business` | Currencies, wallets, ledger, products, plans, subscriptions, coupons, gift cards | [docs](packages/foundry-business/README.md) |
 | `foundry-storage` | Buckets, objects, upload sessions, providers locaux/S3 compatibles | [docs](packages/foundry-storage/README.md) |
 | `@foundation/client` | Client HTTP Identity | [docs](packages/client/README.md) |

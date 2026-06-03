@@ -1,7 +1,7 @@
 {
   "name": "foundation-core",
   "version": "0.1.0",
-  "description": "Reusable Foundry runtime kernel for modules, actions, events, data, and notifications.",
+  "description": "Reusable Foundry runtime kernel for modules, actions, events, and data.",
   "type": "module",
   "private": true,
   "workspaces": [
@@ -12,6 +12,7 @@
     "packages/foundry-events",
     "packages/foundry-observability",
     "packages/foundry-governance",
+    "packages/foundry-notifications",
     "packages/foundry-auth",
     "packages/foundry-identity",
     "packages/foundry-oauth2",

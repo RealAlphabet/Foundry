@@ -1,5 +1,5 @@
-import type { NotificationRepository } from "../repositories/index.js";
-import type { Notification } from "../types/index.js";
+import type { NotificationRepository } from "./repository.js";
+import type { Notification } from "./types.js";
 
 export class NotificationService {
   constructor(private readonly notifications: NotificationRepository) {}
@@ -8,3 +8,4 @@ export class NotificationService {
     return this.notifications.create(input);
   }
 }
+
