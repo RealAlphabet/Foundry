@@ -117,6 +117,10 @@ export class ConsoleLogger implements Logger {
   }
 }
 
+export function createStructuredLogger(options: ConsoleLoggerOptions = {}): Logger {
+  return new ConsoleLogger(options);
+}
+
 export interface MetricPoint {
   name: string;
   kind: "counter" | "histogram" | "gauge";
@@ -147,6 +151,100 @@ export class MemoryMetricsSink implements MetricsSink {
   clear(): void {
     this.points.length = 0;
   }
+}
+
+export interface PrometheusTextMetricsSink extends MetricsSink {
+  text(): string;
+  snapshot(): MetricPoint[];
+  clear(): void;
+}
+
+export function createPrometheusTextMetricsSink(): PrometheusTextMetricsSink {
+  const points: MetricPoint[] = [];
+
+  return {
+    increment(name, value = 1, tags) {
+      points.push(metricPoint(name, "counter", value, tags));
+    },
+    observe(name, value, tags) {
+      points.push(metricPoint(name, "histogram", value, tags));
+    },
+    gauge(name, value, tags) {
+      points.push(metricPoint(name, "gauge", value, tags));
+    },
+    snapshot() {
+      return [...points];
+    },
+    clear() {
+      points.length = 0;
+    },
+    text() {
+      const counters = new Map<string, number>();
+      const gauges = new Map<string, number>();
+      const histograms = new Map<string, { count: number; sum: number; tags: ObservabilityAttributes | undefined }>();
+
+      for (const point of points) {
+        const key = metricKey(point.name, point.tags);
+        if (point.kind === "counter") {
+          counters.set(key, (counters.get(key) ?? 0) + point.value);
+        } else if (point.kind === "gauge") {
+          gauges.set(key, point.value);
+        } else {
+          const existing = histograms.get(key) ?? { count: 0, sum: 0, tags: point.tags };
+          existing.count += 1;
+          existing.sum += point.value;
+          histograms.set(key, existing);
+        }
+      }
+
+      const lines: string[] = [];
+      for (const [key, value] of counters) {
+        const parsed = parseMetricKey(key);
+        lines.push(`${sanitizeMetricName(parsed.name)}${formatPrometheusLabels(parsed.tags)} ${value}`);
+      }
+      for (const [key, value] of gauges) {
+        const parsed = parseMetricKey(key);
+        lines.push(`${sanitizeMetricName(parsed.name)}${formatPrometheusLabels(parsed.tags)} ${value}`);
+      }
+      for (const [key, value] of histograms) {
+        const parsed = parseMetricKey(key);
+        const name = sanitizeMetricName(parsed.name);
+        const labels = formatPrometheusLabels(parsed.tags);
+        lines.push(`${name}_count${labels} ${value.count}`);
+        lines.push(`${name}_sum${labels} ${value.sum}`);
+      }
+      return lines.join("\n");
+    }
+  };
+}
+
+export interface OpenTelemetryLikeSpan {
+  setAttribute?(name: string, value: string | number | boolean | undefined): void;
+  recordException?(error: unknown): void;
+  end(): void;
+}
+
+export interface OpenTelemetryLikeTracer {
+  startSpan(name: string, options?: { attributes?: ObservabilityAttributes }): OpenTelemetryLikeSpan;
+}
+
+export function createOpenTelemetryBridgeTracer(tracer: OpenTelemetryLikeTracer): Tracer {
+  return {
+    startSpan(name, attributes) {
+      const span = tracer.startSpan(name, { attributes });
+      return {
+        setAttribute(key, value) {
+          span.setAttribute?.(key, value);
+        },
+        end(error) {
+          if (error) {
+            span.recordException?.(error);
+          }
+          span.end();
+        }
+      };
+    }
+  };
 }
 
 class NoopLogger implements Logger {
@@ -219,6 +317,16 @@ export function createNoopObservability(overrides: Partial<FoundryObservability>
   };
 }
 
+export function createProductionObservability(overrides: Partial<FoundryObservability> = {}): FoundryObservability {
+  return createNoopObservability({
+    logger: overrides.logger ?? createStructuredLogger(),
+    metrics: overrides.metrics ?? createPrometheusTextMetricsSink(),
+    tracer: overrides.tracer,
+    health: overrides.health,
+    diagnostics: overrides.diagnostics
+  });
+}
+
 function metricPoint(
   name: string,
   kind: MetricPoint["kind"],
@@ -244,4 +352,34 @@ function serializeError(error: unknown): unknown {
     };
   }
   return error;
+}
+
+function metricKey(name: string, tags: ObservabilityAttributes | undefined): string {
+  return JSON.stringify({ name, tags: normalizeTags(tags) });
+}
+
+function parseMetricKey(key: string): { name: string; tags: ObservabilityAttributes | undefined } {
+  return JSON.parse(key) as { name: string; tags: ObservabilityAttributes | undefined };
+}
+
+function normalizeTags(tags: ObservabilityAttributes | undefined): ObservabilityAttributes | undefined {
+  if (!tags) return undefined;
+  return Object.fromEntries(
+    Object.entries(tags)
+      .filter(([, value]) => value !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right))
+  );
+}
+
+function sanitizeMetricName(name: string): string {
+  const sanitized = name.replace(/[^a-zA-Z0-9_:]/g, "_");
+  return /^[a-zA-Z_:]/.test(sanitized) ? sanitized : `_${sanitized}`;
+}
+
+function formatPrometheusLabels(tags: ObservabilityAttributes | undefined): string {
+  const entries = Object.entries(tags ?? {}).filter(([, value]) => value !== undefined);
+  if (entries.length === 0) return "";
+  return `{${entries
+    .map(([key, value]) => `${sanitizeMetricName(key)}="${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
+    .join(",")}}`;
 }

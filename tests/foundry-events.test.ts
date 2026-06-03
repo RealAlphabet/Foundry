@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createOutboxDispatcher,
+  MemoryOutboxDeadLetterRepository,
   type EventBus,
-  type OutboxDeadLetterMessage,
   type OutboxMessage,
   type OutboxRepository
 } from "foundry-events";
@@ -56,7 +56,7 @@ test("outbox dispatcher supports detailed retry and dead-letter results", async 
       createdAt: "2026-06-03T12:00:00.000Z"
     }
   ];
-  const deadLetters: Array<OutboxDeadLetterMessage> = [];
+  const deadLetters = new MemoryOutboxDeadLetterRepository();
   const repository: OutboxRepository = {
     async append() {
       throw new Error("append is not used by dispatcher");
@@ -81,26 +81,21 @@ test("outbox dispatcher supports detailed retry and dead-letter results", async 
   const dispatcher = createOutboxDispatcher(repository, eventBus, {
     now: () => new Date(nowMs),
     retry: { maxAttempts: 2, backoffMs: 1000 },
-    deadLetter: {
-      async append(input) {
-        deadLetters.push(input);
-      },
-      async count() {
-        return deadLetters.length;
-      }
-    }
+    deadLetter: deadLetters
   });
 
   assert.deepEqual(await dispatcher.dispatchPendingDetailed?.(), {
     scanned: 1,
     dispatched: 0,
     failed: 1,
+    skippedByBackoff: 0,
     deadLettered: 0
   });
   assert.deepEqual(await dispatcher.dispatchPendingDetailed?.(), {
     scanned: 1,
     dispatched: 0,
     failed: 0,
+    skippedByBackoff: 1,
     deadLettered: 0
   });
 
@@ -109,16 +104,104 @@ test("outbox dispatcher supports detailed retry and dead-letter results", async 
     scanned: 1,
     dispatched: 0,
     failed: 1,
+    skippedByBackoff: 0,
     deadLettered: 1
   });
-  assert.equal(deadLetters.length, 1);
-  assert.equal(deadLetters[0]?.error, "publisher_down");
+  assert.equal((await deadLetters.count()), 1);
+  assert.equal(deadLetters.list()[0]?.error, "publisher_down");
   assert.equal(messages[0]?.dispatchedAt, "2026-06-03T13:00:01.000Z");
   assert.deepEqual(await dispatcher.diagnostics?.(), {
     pending: 0,
     dispatched: 0,
     failed: 2,
+    skippedByBackoff: 1,
     deadLettered: 1,
     deadLetter: 1
   });
+});
+
+test("outbox dispatcher supports exponential backoff with max delay and observability ports", async () => {
+  const messages: OutboxMessage[] = [
+    {
+      id: "event-1",
+      type: "business.event",
+      payload: { ok: false },
+      createdAt: "2026-06-03T12:00:00.000Z"
+    }
+  ];
+  const repository: OutboxRepository = {
+    async append() {
+      throw new Error("append is not used by dispatcher");
+    },
+    async listPending() {
+      return messages.filter((message) => !message.dispatchedAt);
+    },
+    async markDispatched(id, dispatchedAt) {
+      const message = messages.find((candidate) => candidate.id === id);
+      if (message) message.dispatchedAt = dispatchedAt;
+    }
+  };
+  const eventBus: EventBus = {
+    async emit() {
+      throw new Error("publisher_down");
+    }
+  };
+  const warnings: string[] = [];
+  const metrics: Array<{ name: string; value: number; tags?: Record<string, unknown> }> = [];
+  const spans: Array<{ name: string; ended: number; attributes: Record<string, unknown> }> = [];
+  let nowMs = new Date("2026-06-03T13:00:00.000Z").getTime();
+  const dispatcher = createOutboxDispatcher(repository, eventBus, {
+    now: () => new Date(nowMs),
+    retry: { maxAttempts: 10, backoffMs: 100, maxBackoffMs: 250, strategy: "exponential" },
+    observability: {
+      logger: {
+        warn(event) {
+          warnings.push(event.message);
+        },
+        error(event) {
+          warnings.push(event.message);
+        }
+      },
+      metrics: {
+        increment(name, value = 1, tags) {
+          metrics.push({ name, value, tags });
+        },
+        observe(name, value, tags) {
+          metrics.push({ name, value, tags });
+        }
+      },
+      tracer: {
+        startSpan(name) {
+          const span = { name, ended: 0, attributes: {} as Record<string, unknown> };
+          spans.push(span);
+          return {
+            setAttribute(key, value) {
+              span.attributes[key] = value;
+            },
+            end() {
+              span.ended++;
+            }
+          };
+        }
+      }
+    }
+  });
+
+  await dispatcher.dispatchPendingDetailed?.();
+  nowMs += 99;
+  assert.equal((await dispatcher.dispatchPendingDetailed?.())?.skippedByBackoff, 1);
+  nowMs += 1;
+  await dispatcher.dispatchPendingDetailed?.();
+  nowMs += 199;
+  assert.equal((await dispatcher.dispatchPendingDetailed?.())?.skippedByBackoff, 1);
+  nowMs += 1;
+  await dispatcher.dispatchPendingDetailed?.();
+  nowMs += 249;
+  assert.equal((await dispatcher.dispatchPendingDetailed?.())?.skippedByBackoff, 1);
+
+  assert.equal(warnings.filter((message) => message === "Outbox message dispatch failed").length, 3);
+  assert.ok(metrics.some((point) => point.name === "foundry.outbox.dispatch"));
+  assert.ok(metrics.some((point) => point.name === "foundry.outbox.dispatch.duration_ms"));
+  assert.equal(spans.length >= 1, true);
+  assert.equal(spans.every((span) => span.ended === 1), true);
 });

@@ -24,6 +24,29 @@ Sans couche data commune, chaque module finit par recoder :
 
 `foundry-data` centralise ces garanties. Business, Auth, OAuth2 et Storage pourront declarer leurs schemas et consommer le meme runtime data.
 
+## Garanties d'adapter
+
+Chaque adapter expose ses `capabilities`.
+
+Un module ne doit pas supposer que le moteur est SQL. Il doit s'appuyer sur les primitives de `foundry-data`.
+
+Un adapter production doit documenter et tester :
+
+- transactions racines ;
+- transactions imbriquees ou refus explicite ;
+- indexes uniques ;
+- JSON ;
+- pagination cursor stable ;
+- migrations ;
+- lock de migration ;
+- checksum mismatch ;
+- dry-run non-mutant ;
+- rename/drop/add field ;
+- transformRecords ;
+- raw migrations si l'adapter les expose.
+
+Si une capacite n'est pas disponible, l'adapter doit l'annoncer clairement ou refuser l'operation avec une erreur explicite. Il ne doit jamais simuler une garantie qu'il ne peut pas tenir.
+
 ## Exemple
 
 ```ts
@@ -224,6 +247,8 @@ const plan = await data.migrate({
 
 Le dry-run retourne un plan mais n'execute aucune operation de persistence.
 
+Il est teste comme une garantie de production : ni le schema ni le registre de migrations ne doivent changer.
+
 ## Primitives portables
 
 Le contexte de migration expose des primitives logiques, pas des primitives SQL :
@@ -423,6 +448,8 @@ La migration est executee dans une transaction quand l'adapter le supporte. En c
 
 Si le code d'une migration deja appliquee change, son checksum ne correspond plus et `foundry-data` bloque. Il faut creer une nouvelle migration au lieu de modifier une migration historique.
 
+Si un autre runner detient deja le lock, la migration echoue explicitement. Un orchestrateur peut alors retry plus tard, mais l'adapter ne doit pas lancer deux migrations concurrentes sur la meme base.
+
 ## Contract tests
 
 Chaque adapter doit passer la meme suite :
@@ -450,12 +477,23 @@ La suite couvre :
 - pagination cursor stable.
 - migrations explicites up/down ;
 - dry-run ;
+- dry-run non-mutant ;
+- lock de migration ;
+- checksum mismatch ;
 - rename/drop ;
 - add field ;
 - transform records.
 
 ## Statut
 
-Ce package est concu comme le socle de migration.
+Ce package est le socle data transverse de Foundry.
 
-La prochaine etape logique est de migrer progressivement les entites Business les plus simples vers `foundry-data`, en commencant par currencies, prices, products ou plans avant de toucher au ledger.
+SQLite est l'adapter production de reference actuel. Son implementation est organisee en composants internes :
+
+- store/runtime ;
+- repository entity ;
+- transaction manager ;
+- migration runner ;
+- migration context et raw adapter.
+
+Les futurs adapters PostgreSQL ou MongoDB doivent respecter les memes contrats et passer les contract tests avant d'etre consideres production-ready.

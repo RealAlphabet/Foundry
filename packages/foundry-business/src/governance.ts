@@ -68,7 +68,16 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
       amount: { read: true, update: false }
     },
     mutations: [{ type: "readonly", reason: "Balances are derived from ledger entries." }],
-    readModels: [{ key: "business.balances.by_subject", description: "Balances grouped by subject wallets.", source: "business.read_models.balancesBySubject" }]
+    readModels: [
+      {
+        key: "business.balances.by_subject",
+        description: "Balances grouped by subject wallets.",
+        source: { type: "repository.read_model", name: "business.read_models.balancesBySubject" },
+        parameters: [{ name: "subject", type: "subject", required: true }],
+        pagination: { type: "cursor", defaultLimit: 50, maxLimit: 500 },
+        result: { type: "list" }
+      }
+    ]
   },
   {
     key: "business.ledger.transaction",
@@ -84,7 +93,14 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
       createdAt: { read: true, update: false }
     },
     mutations: [{ type: "readonly", reason: "Ledger transactions are immutable accounting records." }],
-    metrics: [{ key: "business.ledger.transactions.recent", source: "repository.readModel.business.diagnostics" }]
+    metrics: [
+      {
+        key: "business.ledger.transactions.recent",
+        source: { type: "repository.read_model", name: "business.diagnostics.ledgerTransactionsRecent" },
+        parameters: [{ name: "limit", type: "number" }],
+        result: { type: "list" }
+      }
+    ]
   },
   {
     key: "business.ledger.entry",
@@ -198,7 +214,16 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
     },
     mutations: [{ type: "readonly", reason: "Entitlements are granted and revoked through domain services." }],
     privacy: { subjectRefs: [subjectPrivacy("subject", "retain")] },
-    readModels: [{ key: "business.entitlements.active", description: "Active entitlements by subject.", source: "business.read_models.activeEntitlements" }]
+    readModels: [
+      {
+        key: "business.entitlements.active",
+        description: "Active entitlements by subject.",
+        source: { type: "repository.read_model", name: "business.read_models.activeEntitlements" },
+        parameters: [{ name: "subject", type: "subject", required: true }],
+        pagination: { type: "cursor", defaultLimit: 50, maxLimit: 500 },
+        result: { type: "list" }
+      }
+    ]
   },
   {
     key: "business.quote",
@@ -259,7 +284,19 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
       }
     ],
     privacy: { subjectRefs: [subjectPrivacy("subject", "cancel_then_retain")] },
-    readModels: [{ key: "business.subscriptions.active", description: "Active subscriptions by subject.", source: "business.read_models.activeSubscriptions" }]
+    readModels: [
+      {
+        key: "business.subscriptions.active",
+        description: "Active subscriptions by subject.",
+        source: { type: "repository.read_model", name: "business.read_models.activeSubscriptions" },
+        parameters: [
+          { name: "subject", type: "subject" },
+          { name: "groupKey", type: "string" }
+        ],
+        pagination: { type: "cursor", defaultLimit: 50, maxLimit: 500 },
+        result: { type: "list" }
+      }
+    ]
   },
   {
     key: "business.coupon",
@@ -279,7 +316,16 @@ export const businessGovernanceResources: GovernanceResourceDescriptor[] = [
         mutation: { type: "runtime.action", action: businessActionNames.couponRedeem }
       }
     ],
-    readModels: [{ key: "business.coupon.redemption_stats", description: "Coupon redemption counts and per-subject stats.", source: "business.read_models.couponStats" }]
+    readModels: [
+      {
+        key: "business.coupon.redemption_stats",
+        description: "Coupon redemption counts and per-subject stats.",
+        source: { type: "repository.read_model", name: "business.read_models.couponStats" },
+        parameters: [{ name: "couponId", type: "string" }],
+        pagination: { type: "cursor", defaultLimit: 50, maxLimit: 500 },
+        result: { type: "list" }
+      }
+    ]
   },
   {
     key: "business.coupon.redemption",

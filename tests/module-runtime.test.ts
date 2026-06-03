@@ -167,6 +167,7 @@ test("foundry kernel exposes global outbox dispatcher health and diagnostics", a
       pending: 0,
       dispatched: 1,
       failed: 0,
+      skippedByBackoff: 0,
       deadLettered: 0,
       deadLetter: undefined
     }

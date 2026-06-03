@@ -55,10 +55,33 @@ export interface OutboxDeadLetterRepository<TMessage extends OutboxMessage = Out
   count?(): Promise<number>;
 }
 
+export class MemoryOutboxDeadLetterRepository<TMessage extends OutboxMessage = OutboxMessage>
+  implements OutboxDeadLetterRepository<TMessage>
+{
+  private readonly messages: OutboxDeadLetterMessage<TMessage>[] = [];
+
+  async append(input: OutboxDeadLetterMessage<TMessage>): Promise<void> {
+    this.messages.push(input);
+  }
+
+  async count(): Promise<number> {
+    return this.messages.length;
+  }
+
+  list(): OutboxDeadLetterMessage<TMessage>[] {
+    return [...this.messages];
+  }
+
+  clear(): void {
+    this.messages.length = 0;
+  }
+}
+
 export interface OutboxDispatchResult {
   scanned: number;
   dispatched: number;
   failed: number;
+  skippedByBackoff: number;
   deadLettered: number;
 }
 
@@ -66,6 +89,7 @@ export interface OutboxDiagnosticsSnapshot {
   pending?: number;
   dispatched: number;
   failed: number;
+  skippedByBackoff: number;
   deadLettered: number;
   deadLetter?: number;
 }
@@ -76,14 +100,42 @@ export interface OutboxDispatcher {
   diagnostics?(): Promise<OutboxDiagnosticsSnapshot>;
 }
 
+export type OutboxBackoffStrategy = "linear" | "exponential";
+
+export interface OutboxLoggerPort {
+  warn(event: { message: string; module?: string; action?: string; attributes?: Record<string, unknown>; error?: unknown }): void;
+  error(event: { message: string; module?: string; action?: string; attributes?: Record<string, unknown>; error?: unknown }): void;
+}
+
+export interface OutboxMetricsPort {
+  increment(name: string, value?: number, tags?: Record<string, string | number | boolean | undefined>): void;
+  observe(name: string, value: number, tags?: Record<string, string | number | boolean | undefined>): void;
+}
+
+export interface OutboxSpanPort {
+  setAttribute(name: string, value: string | number | boolean | undefined): void;
+  end(error?: unknown): void;
+}
+
+export interface OutboxTracerPort {
+  startSpan(name: string, attributes?: Record<string, string | number | boolean | undefined>): OutboxSpanPort;
+}
+
 export interface OutboxDispatchOptions<TMessage extends OutboxMessage = OutboxMessage> {
   map?(message: TMessage): { type: string; payload: unknown; options?: EventEmitOptions };
   now?(): Date;
   retry?: {
     maxAttempts?: number;
     backoffMs?: number;
+    maxBackoffMs?: number;
+    strategy?: OutboxBackoffStrategy;
   };
   deadLetter?: OutboxDeadLetterRepository<TMessage>;
+  observability?: {
+    logger?: OutboxLoggerPort;
+    metrics?: OutboxMetricsPort;
+    tracer?: OutboxTracerPort;
+  };
 }
 
 export function createOutboxDispatcher<TMessage extends OutboxMessage>(
@@ -96,12 +148,19 @@ export function createOutboxDispatcher<TMessage extends OutboxMessage>(
   const stats = {
     dispatched: 0,
     failed: 0,
+    skippedByBackoff: 0,
     deadLettered: 0
   };
   const maxAttempts = normalizePositiveInteger(options.retry?.maxAttempts, 3);
   const backoffMs = normalizeNonNegativeInteger(options.retry?.backoffMs, 1000);
+  const maxBackoffMs = normalizeNonNegativeInteger(options.retry?.maxBackoffMs, Number.MAX_SAFE_INTEGER);
+  const backoffStrategy = options.retry?.strategy ?? "linear";
 
   async function dispatchPendingDetailed(limit?: number): Promise<OutboxDispatchResult> {
+    const startedAt = Date.now();
+    const span = options.observability?.tracer?.startSpan("foundry.outbox.dispatch", {
+      "foundry.outbox.limit": limit ?? 0
+    });
     const messages = await repository.listPending(limit);
     const now = options.now?.() ?? new Date();
     const nowMs = now.getTime();
@@ -109,52 +168,84 @@ export function createOutboxDispatcher<TMessage extends OutboxMessage>(
       scanned: messages.length,
       dispatched: 0,
       failed: 0,
+      skippedByBackoff: 0,
       deadLettered: 0
     };
 
-    for (const message of messages) {
-      if ((nextAttemptAt.get(message.id) ?? 0) > nowMs) {
-        continue;
-      }
-
-      try {
-        const mapped = options.map?.(message) ?? {
-          type: message.type,
-          payload: message.payload,
-          options: { actor: message.actor }
-        };
-        await eventBus.emit(mapped.type, mapped.payload, mapped.options);
-        await repository.markDispatched(message.id, (options.now?.() ?? new Date()).toISOString());
-        attempts.delete(message.id);
-        nextAttemptAt.delete(message.id);
-        result.dispatched++;
-        stats.dispatched++;
-      } catch (error) {
-        const nextAttempts = (attempts.get(message.id) ?? 0) + 1;
-        attempts.set(message.id, nextAttempts);
-        result.failed++;
-        stats.failed++;
-
-        if (nextAttempts >= maxAttempts && options.deadLetter) {
-          await options.deadLetter.append({
-            message,
-            error: error instanceof Error ? error.message : String(error),
-            attempts: nextAttempts,
-            failedAt: (options.now?.() ?? new Date()).toISOString()
-          });
-          await repository.markDispatched(message.id, (options.now?.() ?? new Date()).toISOString());
-          attempts.delete(message.id);
-          nextAttemptAt.delete(message.id);
-          result.deadLettered++;
-          stats.deadLettered++;
+    let dispatchError: unknown;
+    try {
+      for (const message of messages) {
+        if ((nextAttemptAt.get(message.id) ?? 0) > nowMs) {
+          result.skippedByBackoff++;
+          stats.skippedByBackoff++;
           continue;
         }
 
-        nextAttemptAt.set(message.id, nowMs + backoffMs * nextAttempts);
-      }
-    }
+        try {
+          const mapped = options.map?.(message) ?? {
+            type: message.type,
+            payload: message.payload,
+            options: { actor: message.actor }
+          };
+          await eventBus.emit(mapped.type, mapped.payload, mapped.options);
+          await repository.markDispatched(message.id, (options.now?.() ?? new Date()).toISOString());
+          attempts.delete(message.id);
+          nextAttemptAt.delete(message.id);
+          result.dispatched++;
+          stats.dispatched++;
+          options.observability?.metrics?.increment("foundry.outbox.dispatch", 1, { status: "dispatched" });
+        } catch (error) {
+          const nextAttempts = (attempts.get(message.id) ?? 0) + 1;
+          attempts.set(message.id, nextAttempts);
+          result.failed++;
+          stats.failed++;
+          options.observability?.metrics?.increment("foundry.outbox.dispatch", 1, { status: "failed" });
 
-    return result;
+          if (nextAttempts >= maxAttempts && options.deadLetter) {
+            await options.deadLetter.append({
+              message,
+              error: error instanceof Error ? error.message : String(error),
+              attempts: nextAttempts,
+              failedAt: (options.now?.() ?? new Date()).toISOString()
+            });
+            await repository.markDispatched(message.id, (options.now?.() ?? new Date()).toISOString());
+            attempts.delete(message.id);
+            nextAttemptAt.delete(message.id);
+            result.deadLettered++;
+            stats.deadLettered++;
+            options.observability?.logger?.error({
+              message: "Outbox message moved to dead-letter",
+              module: "foundry-events",
+              action: "foundry.outbox.dispatch",
+              attributes: { messageId: message.id, attempts: nextAttempts, type: message.type },
+              error
+            });
+            options.observability?.metrics?.increment("foundry.outbox.dispatch", 1, { status: "dead_lettered" });
+            continue;
+          }
+
+          const delay = calculateBackoffMs(backoffMs, maxBackoffMs, backoffStrategy, nextAttempts);
+          nextAttemptAt.set(message.id, nowMs + delay);
+          options.observability?.logger?.warn({
+            message: "Outbox message dispatch failed",
+            module: "foundry-events",
+            action: "foundry.outbox.dispatch",
+            attributes: { messageId: message.id, attempts: nextAttempts, nextAttemptInMs: delay, type: message.type },
+            error
+          });
+        }
+      }
+      span?.setAttribute("foundry.outbox.dispatched", result.dispatched);
+      span?.setAttribute("foundry.outbox.failed", result.failed);
+      span?.setAttribute("foundry.outbox.dead_lettered", result.deadLettered);
+      return result;
+    } catch (error) {
+      dispatchError = error;
+      throw error;
+    } finally {
+      options.observability?.metrics?.observe("foundry.outbox.dispatch.duration_ms", Date.now() - startedAt);
+      span?.end(dispatchError);
+    }
   }
 
   return {
@@ -167,6 +258,7 @@ export function createOutboxDispatcher<TMessage extends OutboxMessage>(
         pending: await repository.countPending?.(),
         dispatched: stats.dispatched,
         failed: stats.failed,
+        skippedByBackoff: stats.skippedByBackoff,
         deadLettered: stats.deadLettered,
         deadLetter: await options.deadLetter?.count?.()
       };
@@ -180,4 +272,14 @@ function normalizePositiveInteger(value: number | undefined, fallback: number): 
 
 function normalizeNonNegativeInteger(value: number | undefined, fallback: number): number {
   return Number.isSafeInteger(value) && value !== undefined && value >= 0 ? value : fallback;
+}
+
+function calculateBackoffMs(
+  baseBackoffMs: number,
+  maxBackoffMs: number,
+  strategy: OutboxBackoffStrategy,
+  attempts: number
+): number {
+  const multiplier = strategy === "exponential" ? 2 ** Math.max(0, attempts - 1) : attempts;
+  return Math.min(maxBackoffMs, baseBackoffMs * multiplier);
 }

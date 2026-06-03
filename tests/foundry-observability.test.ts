@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { ConsoleLogger, createNoopObservability, MemoryMetricsSink } from "foundry-observability";
+import {
+  ConsoleLogger,
+  createNoopObservability,
+  createOpenTelemetryBridgeTracer,
+  createProductionObservability,
+  createPrometheusTextMetricsSink,
+  createStructuredLogger,
+  MemoryMetricsSink
+} from "foundry-observability";
 import { createFoundryKernel } from "../src/index.js";
 
 test("noop observability provides health and diagnostics registries", async () => {
@@ -47,6 +55,55 @@ test("console logger writes structured json and memory metrics collect points", 
   assert.deepEqual(metrics.snapshot().map((point) => point.kind), ["counter", "histogram", "gauge"]);
   metrics.clear();
   assert.deepEqual(metrics.snapshot(), []);
+});
+
+test("production observability bridges do not require external dependencies", async () => {
+  const lines: string[] = [];
+  const logger = createStructuredLogger({ writer: (line) => lines.push(line), level: "debug" });
+  logger.warn({ message: "structured", module: "test", attributes: { ok: true } });
+  assert.equal(JSON.parse(lines[0]!).message, "structured");
+
+  const metrics = createPrometheusTextMetricsSink();
+  metrics.increment("foundry.requests", 2, { route: "/health" });
+  metrics.increment("foundry.requests", 3, { route: "/health" });
+  metrics.observe("foundry.latency_ms", 12, { route: "/health" });
+  metrics.gauge("foundry.pending", 4);
+  const text = metrics.text();
+  assert.match(text, /foundry_requests\{route="\/health"\} 5/);
+  assert.match(text, /foundry_latency_ms_count\{route="\/health"\} 1/);
+  assert.match(text, /foundry_latency_ms_sum\{route="\/health"\} 12/);
+  assert.match(text, /foundry_pending 4/);
+
+  const calls: string[] = [];
+  const tracer = createOpenTelemetryBridgeTracer({
+    startSpan(name, options) {
+      calls.push(`start:${name}:${options?.attributes?.action ?? ""}`);
+      return {
+        setAttribute(key, value) {
+          calls.push(`attr:${key}:${String(value)}`);
+        },
+        recordException(error) {
+          calls.push(`error:${error instanceof Error ? error.message : String(error)}`);
+        },
+        end() {
+          calls.push("end");
+        }
+      };
+    }
+  });
+  const span = tracer.startSpan("foundry.test", { action: "run" });
+  span.setAttribute("ok", true);
+  span.end(new Error("boom"));
+  assert.deepEqual(calls, ["start:foundry.test:run", "attr:ok:true", "error:boom", "end"]);
+
+  const observability = createProductionObservability({ logger, metrics, tracer });
+  observability.health.register({
+    name: "prod",
+    async check() {
+      return { status: "ok" };
+    }
+  });
+  assert.deepEqual(await observability.health.run(), { prod: { status: "ok" } });
 });
 
 test("foundry kernel exposes detailed health and diagnostics routes", async () => {

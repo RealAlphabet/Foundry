@@ -66,6 +66,86 @@ test("governance registry accepts runtime action transitions", () => {
   assert.equal(registry.get("sample.transition")?.transitions?.[0]?.mutation.type, "runtime.action");
 });
 
+test("governance registry validates executable metric and read model descriptors", () => {
+  const registry = new GovernanceRegistry();
+
+  assert.throws(
+    () =>
+      registry.register({
+        key: "sample.metric",
+        module: "test",
+        metrics: [{ key: "sample.metric.total" }]
+      }),
+    (error) => error instanceof GovernanceRegistryError && error.code === "governance_executable_source_required"
+  );
+
+  assert.throws(
+    () =>
+      registry.register({
+        key: "sample.read_model",
+        module: "test",
+        readModels: [
+          {
+            key: "sample.read_model.list",
+            source: { type: "repository.read_model", name: "sample.list" },
+            parameters: [
+              { name: "subject", type: "subject" },
+              { name: "subject", type: "subject" }
+            ]
+          }
+        ]
+      }),
+    (error) => error instanceof GovernanceRegistryError && error.code === "governance_parameter_duplicate"
+  );
+
+  assert.throws(
+    () =>
+      registry.register({
+        key: "sample.enum",
+        module: "test",
+        readModels: [
+          {
+            key: "sample.enum.list",
+            source: { type: "repository.read_model", name: "sample.enum" },
+            parameters: [{ name: "status", type: "enum" }]
+          }
+        ]
+      }),
+    (error) => error instanceof GovernanceRegistryError && error.code === "governance_parameter_enum_values_required"
+  );
+
+  assert.throws(
+    () =>
+      registry.register({
+        key: "sample.pagination",
+        module: "test",
+        readModels: [
+          {
+            key: "sample.pagination.list",
+            source: { type: "repository.read_model", name: "sample.pagination" },
+            pagination: { type: "cursor", defaultLimit: 100, maxLimit: 50 }
+          }
+        ]
+      }),
+    (error) => error instanceof GovernanceRegistryError && error.code === "governance_pagination_invalid"
+  );
+
+  registry.register({
+    key: "sample.valid_read_model",
+    module: "test",
+    readModels: [
+      {
+        key: "sample.valid_read_model.list",
+        source: { type: "repository.read_model", name: "sample.valid" },
+        parameters: [{ name: "status", type: "enum", enumValues: ["active", "disabled"] }],
+        pagination: { type: "cursor", defaultLimit: 25, maxLimit: 100 },
+        result: { type: "list" }
+      }
+    ]
+  });
+  assert.ok(registry.get("sample.valid_read_model"));
+});
+
 test("modules declare initial governance resources", () => {
   const allResources = [
     ...authGovernanceResources,
@@ -86,7 +166,10 @@ test("modules declare initial governance resources", () => {
   const ledger = registry.get("business.ledger.transaction");
   assert.equal(ledger?.mutations?.[0]?.type, "readonly");
   assert.equal(ledger?.fields?.idempotencyKey?.update, false);
-  assert.equal(ledger?.metrics?.[0]?.source, "repository.readModel.business.diagnostics");
+  assert.deepEqual(ledger?.metrics?.[0]?.source, {
+    type: "repository.read_model",
+    name: "business.diagnostics.ledgerTransactionsRecent"
+  });
 
   const subscription = registry.get("business.subscription");
   assert.ok(subscription?.transitions?.some((transition) => transition.key === "renew"));
@@ -99,7 +182,10 @@ test("modules declare initial governance resources", () => {
   assert.equal(giftCard?.fields?.codeHash?.encrypted, true);
 
   const storageObject = registry.get("storage.object");
-  assert.equal(storageObject?.metrics?.[0]?.source, "observability.diagnostics.foundry-storage");
+  assert.deepEqual(storageObject?.metrics?.[0]?.source, {
+    type: "observability.diagnostics",
+    provider: "foundry-storage"
+  });
 });
 
 function readonlyResource(key: string): GovernanceResourceDescriptor {

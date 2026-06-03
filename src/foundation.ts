@@ -1,11 +1,5 @@
 import express, { type Express } from "express";
-import type {
-  FoundryModule,
-  FoundryRuntime,
-  FoundryRuntimeLifecycle,
-  FoundryRuntimeLifecycleState,
-  FoundryRuntimeWorker
-} from "./foundry-module.js";
+import type { FoundryModule, FoundryRuntime } from "./foundry-module.js";
 import { FoundryModuleRegistry, isRegisterablePolicyRegistry } from "./foundry-module-registry.js";
 import {
   ActionPipeline,
@@ -24,6 +18,9 @@ import {
 import { PolicyRegistry, type PolicyEngine } from "foundry-policy";
 import { createNoopObservability, type FoundryObservability } from "foundry-observability";
 import { GovernanceRegistry } from "foundry-governance";
+import { DataActionTransactionManager } from "./data-action-transaction-manager.js";
+import { OutboxDispatchWorker } from "./outbox-worker.js";
+import { RuntimeLifecycleManager } from "./runtime-lifecycle.js";
 
 export interface FoundryKernelOptions {
   observability?: Partial<FoundryObservability>;
@@ -45,6 +42,8 @@ export interface FoundryKernelOptions {
     dispatch?: {
       maxAttempts?: number;
       backoffMs?: number;
+      maxBackoffMs?: number;
+      strategy?: "linear" | "exponential";
     };
     dispatcher?: OutboxDispatcher;
     worker?: {
@@ -101,7 +100,12 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
     (options.events?.outbox && eventBus
       ? createOutboxDispatcher(options.events.outbox, eventBus, {
           retry: options.events.dispatch,
-          deadLetter: options.events.deadLetter
+          deadLetter: options.events.deadLetter,
+          observability: {
+            logger: observability.logger,
+            metrics: observability.metrics,
+            tracer: observability.tracer
+          }
         })
       : undefined);
 
@@ -213,104 +217,6 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
       void dataRuntime?.store.close?.();
     }
   };
-}
-
-class DataActionTransactionManager implements ActionTransactionManager {
-  constructor(private readonly data: DataStore) {}
-
-  run<T>(work: () => Promise<T> | T): Promise<T> {
-    return this.data.transaction.run(() => work());
-  }
-}
-
-class RuntimeLifecycleManager implements FoundryRuntimeLifecycle {
-  private readonly workers: FoundryRuntimeWorker[] = [];
-  private started = false;
-  private disposed = false;
-
-  registerWorker(worker: FoundryRuntimeWorker): void {
-    if (this.disposed) {
-      throw new Error("Cannot register a worker after runtime disposal");
-    }
-    if (this.workers.some((candidate) => candidate.name === worker.name)) {
-      throw new Error(`Foundry runtime worker already registered: ${worker.name}`);
-    }
-    this.workers.push(worker);
-  }
-
-  async start(): Promise<void> {
-    if (this.disposed) {
-      throw new Error("Cannot start a disposed runtime");
-    }
-    if (this.started) return;
-    for (const worker of this.workers) {
-      await worker.start?.();
-    }
-    this.started = true;
-  }
-
-  async stop(): Promise<void> {
-    if (!this.started) return;
-    for (const worker of [...this.workers].reverse()) {
-      await worker.stop?.();
-    }
-    this.started = false;
-  }
-
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
-    await this.stop();
-    for (const worker of [...this.workers].reverse()) {
-      await worker.dispose?.();
-    }
-    this.disposed = true;
-  }
-
-  state(): FoundryRuntimeLifecycleState {
-    return {
-      started: this.started,
-      disposed: this.disposed,
-      workers: this.workers.map((worker) => worker.name)
-    };
-  }
-}
-
-class OutboxDispatchWorker implements FoundryRuntimeWorker {
-  readonly name = "foundry.outbox.dispatcher";
-  private timer?: ReturnType<typeof setInterval>;
-
-  constructor(
-    private readonly dispatcher: OutboxDispatcher,
-    private readonly intervalMs: number,
-    private readonly batchSize: number
-  ) {
-    assertPositiveSafeInteger(intervalMs, "events.worker.intervalMs");
-    assertPositiveSafeInteger(batchSize, "events.worker.batchSize");
-  }
-
-  start(): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      void this.dispatcher.dispatchPending(this.batchSize);
-    }, this.intervalMs);
-  }
-
-  stop(): void {
-    if (!this.timer) return;
-    clearInterval(this.timer);
-    this.timer = undefined;
-  }
-
-  dispose(): void {
-    this.stop();
-  }
-}
-
-function assertPositiveSafeInteger(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${name} must be a positive safe integer`);
-  }
-  return value;
 }
 
 function isRegisterableAclRuleRegistry(value: unknown): value is { register(rule: unknown): void } {

@@ -73,3 +73,67 @@ Comportements supportes :
 - `manual_review_required`
 
 Ces descriptors permettront ensuite les exports RGPD, l'anonymisation, les rapports de dependances subject et les suppressions controlees.
+
+## Metrics et read models
+
+Governance peut declarer des metrics et des read models consommables plus tard par `foundry-admin`.
+
+Le package reste declaratif : il ne lance pas de query, n'appelle pas de repository et n'execute pas d'action.
+
+Exemple :
+
+```ts
+{
+  key: "business.subscription",
+  module: "foundry-business",
+  readModels: [
+    {
+      key: "business.subscriptions.active",
+      description: "Active subscriptions by subject.",
+      source: {
+        type: "repository.read_model",
+        name: "business.read_models.activeSubscriptions"
+      },
+      parameters: [
+        { name: "subject", type: "subject" },
+        { name: "groupKey", type: "string" }
+      ],
+      pagination: {
+        type: "cursor",
+        defaultLimit: 50,
+        maxLimit: 500
+      },
+      result: { type: "list" }
+    }
+  ],
+  metrics: [
+    {
+      key: "business.ledger.transactions.recent",
+      source: {
+        type: "repository.read_model",
+        name: "business.diagnostics.ledgerTransactionsRecent"
+      },
+      parameters: [{ name: "limit", type: "number" }],
+      result: { type: "list" }
+    }
+  ]
+}
+```
+
+Sources supportees :
+
+- `repository.read_model`
+- `runtime.action`
+- `observability.diagnostics`
+- `observability.metric`
+- `virtual`
+
+Validation runtime :
+
+- key obligatoire ;
+- source obligatoire ;
+- noms de parametres uniques ;
+- `enum` doit declarer `enumValues` ;
+- pagination positive et coherente.
+
+Admin pourra utiliser ces descriptors pour afficher des listes, compteurs ou diagnostics sans hardcoder les modules. Le module garde la responsabilite de declarer ce qui est visible, patchable, transitionnable, exportable ou supprimable.

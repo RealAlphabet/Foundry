@@ -21,9 +21,13 @@ Etat actuel :
 - `createNoopObservability` reste le defaut ;
 - `ConsoleLogger` fournit un logger JSON structure optionnel ;
 - `MemoryMetricsSink` fournit des metrics en memoire pour dev/tests ;
+- `createStructuredLogger` fournit une factory de logger JSON ;
+- `createPrometheusTextMetricsSink` expose un export texte compatible scraping simple ;
+- `createOpenTelemetryBridgeTracer` accepte un tracer compatible injecte par le dev, sans importer OpenTelemetry ;
+- `createProductionObservability` compose logger, metrics, tracer, health et diagnostics avec des defaults explicites ;
 - le kernel expose `/health/details` et `/diagnostics` ;
 - le kernel enregistre health/diagnostics outbox si une outbox globale est configuree ;
-- les adapters OpenTelemetry, Prometheus et Sentry restent hors cycle actuel.
+- les packages vendor dedies OpenTelemetry, Prometheus et Sentry restent hors cycle actuel.
 
 ## Contrats
 
@@ -65,6 +69,34 @@ const foundry = createFoundryKernel({
 });
 ```
 
+Exemple production sans dependance obligatoire :
+
+```ts
+import {
+  createOpenTelemetryBridgeTracer,
+  createProductionObservability,
+  createPrometheusTextMetricsSink,
+  createStructuredLogger
+} from "foundry-observability";
+
+const metrics = createPrometheusTextMetricsSink();
+
+const observability = createProductionObservability({
+  logger: createStructuredLogger({
+    writer: (line) => process.stdout.write(`${line}\n`)
+  }),
+  metrics,
+  tracer: createOpenTelemetryBridgeTracer(appTracer)
+});
+
+const foundry = createFoundryKernel({ observability });
+
+// A exposer par l'application hote si elle veut un endpoint metrics.
+const prometheusText = metrics.text();
+```
+
+Les bridges recoivent les dependances externes depuis l'application hote. Foundry ne depend donc pas directement d'OpenTelemetry, Prometheus ou d'un transport de logs.
+
 ## Metrics standards
 
 Noms recommandes :
@@ -75,6 +107,8 @@ foundry.action.denied
 foundry.repository.query.duration_ms
 foundry.repository.query.errors
 foundry.outbox.pending
+foundry.outbox.dispatch
+foundry.outbox.dispatch.duration_ms
 foundry.business.purchase.completed
 foundry.auth.login.attempt
 ```
@@ -113,7 +147,4 @@ Diagnostics pour admin :
 
 L'observability a ete extraite dans `foundry-observability`.
 
-Reste a faire :
-
-- remplacer progressivement les imports internes `foundation-core` par `foundry-observability` dans les modules ;
-- ajouter adapters optionnels plus tard.
+Les adapters vendor plus riches pourront etre ajoutes plus tard comme packages optionnels, sans modifier les contrats de base.

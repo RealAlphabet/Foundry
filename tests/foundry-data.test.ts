@@ -1,6 +1,9 @@
 import {
+  DataMigrationError,
+  defineEntity,
   defineMigration,
   defineMigrations,
+  field,
   registerDataRepositoryContractTests,
   SQLiteDataStore,
   type SQLiteRawMigrationAdapter
@@ -55,6 +58,69 @@ test("SQLiteDataStore: raw sqlite migration adapter receives the scoped executio
 
     await store.migrate({ migrations });
     assert.deepEqual(seen, ["up:2026_06_02_001_sqlite_raw_scope:sqlite"]);
+  } finally {
+    store.close();
+  }
+});
+
+const dryRunEntity = defineEntity("sqlite.dry_run", {
+  collection: "sqlite_dry_run_records",
+  fields: {
+    id: field.id(),
+    name: field.text()
+  }
+});
+
+test("SQLiteDataStore: migrate dry-run does not mutate schema or migration records", async () => {
+  const store = new SQLiteDataStore({ path: ":memory:" });
+  try {
+    const plan = await store.migrate({ entities: [dryRunEntity], dryRun: true });
+    assert.equal(plan.dryRun, true);
+    assert.equal(plan.steps[0]?.status, "planned");
+
+    const table = store.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(dryRunEntity.collection);
+    assert.equal(table, undefined);
+
+    const migration = store.db
+      .prepare("SELECT id FROM foundry_data_migrations WHERE id = ?")
+      .get(`entity:${dryRunEntity.name}`);
+    assert.equal(migration, undefined);
+  } finally {
+    store.close();
+  }
+});
+
+test("SQLiteDataStore: explicit migration checksum mismatch is rejected", async () => {
+  const store = new SQLiteDataStore({ path: ":memory:" });
+  try {
+    const first = defineMigration({
+      id: "2026_06_04_001_checksum_guard",
+      up() {},
+      down() {}
+    });
+    await store.migrate({ migrations: [first] });
+
+    const changed = {
+      ...first,
+      checksum: "changed-checksum"
+    };
+
+    await assert.rejects(() => store.migrate({ migrations: [changed] }), DataMigrationError);
+  } finally {
+    store.close();
+  }
+});
+
+test("SQLiteDataStore: migration lock prevents concurrent migration runners", async () => {
+  const store = new SQLiteDataStore({ path: ":memory:" });
+  try {
+    store.db
+      .prepare("INSERT INTO foundry_data_migration_lock (id, locked_at) VALUES ('global', ?)")
+      .run(new Date().toISOString());
+
+    await assert.rejects(() => store.migrate([dryRunEntity]), DataMigrationError);
   } finally {
     store.close();
   }
