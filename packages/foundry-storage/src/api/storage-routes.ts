@@ -1,4 +1,4 @@
-import { Router, type Request, type RequestHandler } from "express";
+import { Router, type Request } from "express";
 import { requireAuth, type AuthenticationService } from "foundry-auth";
 import {
   DomainError,
@@ -6,16 +6,12 @@ import {
   type ActionRunner
 } from "foundation-core";
 import type { StorageServices } from "../core/services.js";
-import type { StorageBucketUploadPolicy, SubjectReference } from "../core/types.js";
+import type { SubjectReference } from "../core/types.js";
 
 export interface StorageApiOptions {
   auth: AuthenticationService;
   actions: ActionRunner;
   services: StorageServices;
-}
-
-export interface StorageAdminApiOptions extends StorageApiOptions {
-  adminAuthorize: RequestHandler;
 }
 
 export function createStorageRoutes(options: StorageApiOptions): Router {
@@ -126,55 +122,6 @@ export function createStorageRoutes(options: StorageApiOptions): Router {
   return router;
 }
 
-export function createStorageAdminRoutes(options: StorageAdminApiOptions): Router {
-  const router = Router();
-  const auth = requireAuth(options.auth);
-  router.use(auth, options.adminAuthorize);
-
-  router.post("/buckets", async (req, res, next) => {
-    try {
-      const subject = userSubject(req.user!.id);
-      const result = await options.actions.run(
-        "storage.bucket.create",
-        actionContext(req, "storage.bucket", optionalString(req.body.key), subject, {
-          key: requiredString(req.body.key, "key"),
-          owner: optionalSubject(req.body.owner),
-          visibility: optionalVisibility(req.body.visibility)
-        }),
-        () =>
-          options.services.buckets.create({
-            key: requiredString(req.body.key, "key"),
-            owner: optionalSubject(req.body.owner),
-            visibility: optionalVisibility(req.body.visibility),
-            uploadPolicy: optionalUploadPolicy(req.body.uploadPolicy),
-            metadata: optionalRecord(req.body.metadata)
-          })
-      );
-      sendActionResult(res, result, 201);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.get("/buckets", async (_req, res, next) => {
-    try {
-      res.json({ buckets: await options.services.buckets.list() });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.get("/diagnostics", async (_req, res, next) => {
-    try {
-      res.json({ diagnostics: await options.services.diagnostics.snapshot() });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  return router;
-}
-
 function sendActionResult<T>(res: { status(code: number): any; json(value: unknown): void }, result: T | ActionInterruption, status = 200): void {
   if (isActionInterruption(result)) {
     if (result.status === "blocked") {
@@ -258,39 +205,6 @@ function optionalRecord(value: unknown): Record<string, unknown> | undefined {
     throw new DomainError("Expected an object", "validation_error", 400);
   }
   return value as Record<string, unknown>;
-}
-
-function optionalSubject(value: unknown): SubjectReference | undefined {
-  if (value === undefined || value === null) return undefined;
-  const record = optionalRecord(value)!;
-  if (typeof record.type !== "string" || typeof record.id !== "string") {
-    throw new DomainError("Invalid subject reference", "validation_error", 400);
-  }
-  return { type: record.type, id: record.id };
-}
-
-function optionalUploadPolicy(value: unknown): StorageBucketUploadPolicy | undefined {
-  const record = optionalRecord(value);
-  if (!record) return undefined;
-  const maxSizeBytes = optionalInteger(record.maxSizeBytes);
-  const sessionTtlMs = optionalInteger(record.sessionTtlMs);
-  const allowedContentTypes = record.allowedContentTypes;
-  if (allowedContentTypes !== undefined && (!Array.isArray(allowedContentTypes) || !allowedContentTypes.every((item) => typeof item === "string"))) {
-    throw new DomainError("Invalid upload policy content types", "validation_error", 400);
-  }
-  return {
-    maxSizeBytes,
-    sessionTtlMs,
-    allowedContentTypes: allowedContentTypes as string[] | undefined
-  };
-}
-
-function optionalVisibility(value: unknown): "private" | "public" | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  if (value !== "private" && value !== "public") {
-    throw new DomainError("Invalid bucket visibility", "validation_error", 400);
-  }
-  return value;
 }
 
 function paginationFromQuery(query: Record<string, unknown>): { limit?: number; cursor?: string } {

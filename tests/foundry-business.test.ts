@@ -87,7 +87,7 @@ test("business action definitions can block before service handlers", async () =
   const actions = new ActionPipeline({
     policies,
     definitions: createBusinessActionDefinitions({
-      [businessActionNames.productPurchase]: { refs: [{ name: "business.action.denied" }] }
+      [businessActionNames.productPurchase]: { policies: { refs: [{ name: "business.action.denied" }] } }
     })
   });
   let handlerCalled = false;
@@ -108,6 +108,76 @@ test("business action definitions can block before service handlers", async () =
     reason: "business_action_denied",
     message: "Business action denied",
     retryAfterSeconds: undefined
+  });
+});
+
+test("business action definitions support checks and ACL before service handlers", async () => {
+  const checkEvents: string[] = [];
+  const checkedActions = new ActionPipeline({
+    definitions: createBusinessActionDefinitions({
+      [businessActionNames.couponRedeem]: {
+        checks: [
+          {
+            name: "business.check.denied",
+            evaluate(context) {
+              checkEvents.push(`check:${context.action}`);
+              return { effect: "deny", reason: "business_check_denied", message: "Business check denied" };
+            }
+          }
+        ]
+      }
+    })
+  });
+  let checkHandlerCalled = false;
+
+  const checkResult = await checkedActions.run(
+    businessActionNames.couponRedeem,
+    { subject: { type: "user", id: "user-1" }, target: { type: "business.coupon", id: "coupon-1" } },
+    () => {
+      checkHandlerCalled = true;
+      return "never";
+    },
+    { transactionManager: { run: async (work) => work() } }
+  );
+
+  assert.equal(checkHandlerCalled, false);
+  assert.deepEqual(checkEvents, [`check:${businessActionNames.couponRedeem}`]);
+  assert.deepEqual(checkResult, {
+    status: "blocked",
+    reason: "business_check_denied",
+    message: "Business check denied",
+    retryAfterSeconds: undefined
+  });
+
+  const aclActions = new ActionPipeline({
+    acl: {
+      engine: {
+        async can() {
+          return { allowed: false, reason: "business_acl_denied", publicMessage: "Business ACL denied" };
+        }
+      }
+    },
+    definitions: createBusinessActionDefinitions({
+      [businessActionNames.productGrant]: { acl: "required" }
+    })
+  });
+  let aclHandlerCalled = false;
+
+  const aclResult = await aclActions.run(
+    businessActionNames.productGrant,
+    { subject: { type: "user", id: "user-1" }, target: { type: "business.product", id: "product-1" } },
+    () => {
+      aclHandlerCalled = true;
+      return "never";
+    },
+    { transactionManager: { run: async (work) => work() } }
+  );
+
+  assert.equal(aclHandlerCalled, false);
+  assert.deepEqual(aclResult, {
+    status: "blocked",
+    reason: "business_acl_denied",
+    message: "Business ACL denied"
   });
 });
 

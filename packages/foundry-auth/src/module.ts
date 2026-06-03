@@ -1,10 +1,14 @@
 import type {
+  ActionAclMode,
+  ActionCheck,
   ActionTransactionManager,
   ActionDefinition,
+  ActionHooks,
   EventRepository,
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
+import type { PolicySet } from "foundry-policy";
 import type {
   AuthFlowManager,
   CaptchaProvider,
@@ -93,6 +97,7 @@ export interface AuthModuleOptions {
   };
   methods?: AuthMethodProvider[];
   passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
+  actions?: Partial<Record<AuthActionName, AuthActionOptions>>;
 }
 
 export interface AuthModule extends FoundryModule {
@@ -125,17 +130,52 @@ export interface AuthModuleRepositories {
   actionTransactions: ActionTransactionManager;
 }
 
-const AUTH_ACTIONS: ActionDefinition[] = [
-  { name: "auth.register", consumeFlowOnSuccess: true },
-  { name: "auth.login.password", consumeFlowOnSuccess: true },
-  { name: "auth.login.passkey" },
-  { name: "auth.session.revoke" },
-  { name: "auth.flow.complete", security: false },
-  { name: "auth.flow.complete:captcha", security: false },
-  { name: "auth.flow.complete:totp", security: false },
-  { name: "auth.flow.complete:backup_code", security: false },
-  { name: "auth.flow.complete:passkey", security: false }
-];
+export const authActionNames = {
+  register: "auth.register",
+  loginPassword: "auth.login.password",
+  loginPasskey: "auth.login.passkey",
+  sessionRevoke: "auth.session.revoke",
+  flowComplete: "auth.flow.complete",
+  flowCompleteCaptcha: "auth.flow.complete:captcha",
+  flowCompleteTotp: "auth.flow.complete:totp",
+  flowCompleteBackupCode: "auth.flow.complete:backup_code",
+  flowCompletePasskey: "auth.flow.complete:passkey"
+} as const;
+
+export type AuthActionName = (typeof authActionNames)[keyof typeof authActionNames];
+
+export interface AuthActionOptions {
+  policies?: PolicySet;
+  acl?: ActionAclMode;
+  checks?: ActionCheck[];
+  hooks?: ActionHooks;
+}
+
+const AUTH_ACTION_DEFAULTS: Record<AuthActionName, Pick<ActionDefinition, "consumeFlowOnSuccess" | "security">> = {
+  [authActionNames.register]: { consumeFlowOnSuccess: true },
+  [authActionNames.loginPassword]: { consumeFlowOnSuccess: true },
+  [authActionNames.loginPasskey]: {},
+  [authActionNames.sessionRevoke]: {},
+  [authActionNames.flowComplete]: { security: false },
+  [authActionNames.flowCompleteCaptcha]: { security: false },
+  [authActionNames.flowCompleteTotp]: { security: false },
+  [authActionNames.flowCompleteBackupCode]: { security: false },
+  [authActionNames.flowCompletePasskey]: { security: false }
+};
+
+function createAuthActionDefinitions(options: Partial<Record<AuthActionName, AuthActionOptions>> = {}): ActionDefinition[] {
+  return Object.entries(AUTH_ACTION_DEFAULTS).map(([name, defaults]) => {
+    const overrides = options[name as AuthActionName];
+    return {
+      name,
+      ...defaults,
+      policies: overrides?.policies,
+      acl: overrides?.acl,
+      checks: overrides?.checks,
+      hooks: overrides?.hooks
+    };
+  });
+}
 
 export function createAuthModule(options: AuthModuleOptions): AuthModule {
   const module: AuthModule = {
@@ -148,7 +188,7 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
     data: {
       entities: authDataEntities
     },
-    actions: AUTH_ACTIONS,
+    actions: createAuthActionDefinitions(options.actions),
     register(runtime: FoundryRuntime) {
       const repositories = createAuthRepositories(options, runtime);
       const services = createAuthServices(options, repositories, runtime);

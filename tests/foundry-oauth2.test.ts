@@ -212,6 +212,54 @@ test("foundry-oauth2 login route policies run before session issuance", async ()
   }
 });
 
+test("foundry-oauth2 route action checks run before provider callbacks", async () => {
+  const encryptionKey = randomBytes(32);
+  const providerCalls = { exchanges: 0 };
+  const core = await createFoundryIdentityPreset({
+    databasePath: ":memory:",
+    encryptionKey,
+    oauth2: {
+      providers: [fakeProvider(providerCalls)],
+      actions: {
+        [oauth2ActionNames.loginComplete]: {
+          checks: [
+            {
+              name: "oauth2.login.check.denied",
+              evaluate() {
+                return { effect: "deny", reason: "oauth2_login_check_denied", message: "OAuth2 login check denied" };
+              }
+            }
+          ]
+        }
+      }
+    }
+  });
+
+  const server = createServer(core.app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const response = await fetch(`${baseUrl}/oauth2/test/login/callback`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: "code-1",
+        state: "blocked-before-provider",
+        redirectUri: "https://app.example.test/oauth2/login/callback"
+      })
+    });
+    const body = await response.json() as { status?: string; reason?: string };
+
+    assert.equal(response.status, 403);
+    assert.equal(body.status, "blocked");
+    assert.equal(body.reason, "oauth2_login_check_denied");
+    assert.equal(providerCalls.exchanges, 0);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    core.close();
+  }
+});
+
 test("foundry-oauth2 registry supports multiple instances of the same provider type", async () => {
   const encryptionKey = randomBytes(32);
   const loginProvider = fakeProvider({ exchanges: 0 }, {

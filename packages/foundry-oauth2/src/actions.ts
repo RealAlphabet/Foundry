@@ -1,4 +1,4 @@
-import type { ActionDefinition } from "foundation-core";
+import type { ActionAclMode, ActionCheck, ActionDefinition, ActionHooks } from "foundation-core";
 import type { PolicySet } from "foundry-policy";
 
 export const oauth2ActionNames = {
@@ -13,24 +13,40 @@ export const oauth2ActionNames = {
 
 export type OAuth2ActionName = (typeof oauth2ActionNames)[keyof typeof oauth2ActionNames];
 
+export interface OAuth2ActionOptions {
+  policies?: PolicySet;
+  acl?: ActionAclMode;
+  checks?: ActionCheck[];
+  hooks?: ActionHooks;
+}
+
+export type OAuth2ActionOptionsMap = Partial<Record<OAuth2ActionName, OAuth2ActionOptions>>;
 export type OAuth2ActionPolicyMap = Partial<Record<OAuth2ActionName, PolicySet>>;
 
-export function createOAuth2ActionDefinitions(policies: OAuth2ActionPolicyMap = {}): ActionDefinition[] {
+export function createOAuth2ActionDefinitions(options: OAuth2ActionOptionsMap = {}): ActionDefinition[] {
   return [
-    defineOAuth2Action(oauth2ActionNames.connectionStartLink, policies),
-    defineOAuth2Action(oauth2ActionNames.connectionCompleteLink, policies),
-    defineOAuth2Action(oauth2ActionNames.connectionDisconnect, policies),
-    defineOAuth2Action(oauth2ActionNames.connectionRefresh, policies),
-    defineOAuth2Action(oauth2ActionNames.loginStart, policies),
-    defineOAuth2Action(oauth2ActionNames.loginComplete, policies),
-    defineOAuth2Action(oauth2ActionNames.connectionUse, policies)
+    defineOAuth2Action(oauth2ActionNames.connectionStartLink, options),
+    defineOAuth2Action(oauth2ActionNames.connectionCompleteLink, options),
+    defineOAuth2Action(oauth2ActionNames.connectionDisconnect, options),
+    defineOAuth2Action(oauth2ActionNames.connectionRefresh, options),
+    defineOAuth2Action(oauth2ActionNames.loginStart, options),
+    defineOAuth2Action(oauth2ActionNames.loginComplete, options),
+    defineOAuth2Action(oauth2ActionNames.connectionUse, options)
   ];
 }
 
-function defineOAuth2Action(name: OAuth2ActionName, policies: OAuth2ActionPolicyMap): ActionDefinition {
+export function oauth2ActionOptionsFromPolicies(policies: OAuth2ActionPolicyMap = {}): OAuth2ActionOptionsMap {
+  return Object.fromEntries(Object.entries(policies).map(([name, policySet]) => [name, { policies: policySet }])) as OAuth2ActionOptionsMap;
+}
+
+function defineOAuth2Action(name: OAuth2ActionName, options: OAuth2ActionOptionsMap): ActionDefinition {
+  const overrides = options[name];
   return {
     name,
     transaction: name === oauth2ActionNames.connectionStartLink || name === oauth2ActionNames.loginStart ? "none" : "optional",
-    policies: policies[name]
+    policies: overrides?.policies,
+    acl: overrides?.acl,
+    checks: overrides?.checks,
+    hooks: overrides?.hooks
   };
 }

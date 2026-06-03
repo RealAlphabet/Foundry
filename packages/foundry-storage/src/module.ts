@@ -10,8 +10,7 @@ import type { AuthenticationService } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
 import type { PolicySet } from "foundry-policy";
-import type { RequestHandler } from "express";
-import { createStorageAdminRoutes, createStorageRoutes } from "./api/storage-routes.js";
+import { createStorageRoutes } from "./api/storage-routes.js";
 import type { StorageProvider } from "./core/provider.js";
 import type { StorageRepositories } from "./core/repositories.js";
 import { createStorageServices, type StorageServices } from "./core/services.js";
@@ -35,17 +34,8 @@ export interface StorageModuleOptions {
   routes?: {
     enabled?: boolean;
   };
-  admin?: {
-    enabled?: boolean;
-    mountPath?: string;
-    authorize?: StorageAdminAuthorize;
-  };
   actions?: Partial<Record<StorageActionName, StorageActionOptions>>;
 }
-
-export type StorageAdminAuthorize = Parameters<RequestHandler>[0] extends infer TRequest
-  ? (req: TRequest) => boolean | Promise<boolean>
-  : never;
 
 export type StorageActionName =
   | "storage.bucket.create"
@@ -135,18 +125,6 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
         }
       }
 
-      if (options.admin?.enabled && options.admin.authorize) {
-        runtime.mount(
-          options.admin.mountPath ?? `${mountPath}/admin`,
-          createStorageAdminRoutes({
-            auth,
-            actions: runtime.actions,
-            services,
-            adminAuthorize: adminAuthorizeMiddleware(options.admin.authorize)
-          })
-        );
-      }
-
       runtime.observability.health.register({
         name: "foundry-storage.provider",
         async check() {
@@ -164,20 +142,6 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
   };
 
   return module;
-}
-
-function adminAuthorizeMiddleware(authorize: StorageAdminAuthorize): RequestHandler {
-  return async (req, res, next) => {
-    try {
-      if (await authorize(req)) {
-        next();
-        return;
-      }
-      res.status(403).json({ error: { code: "storage_admin_forbidden", message: "Storage admin access denied" } });
-    } catch (error) {
-      next(error);
-    }
-  };
 }
 
 function createStorageActionDefinitions(

@@ -6,8 +6,8 @@ import type { AuthenticationService, SessionIssuer } from "foundry-auth";
 import { AesGcmSecretCipher } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { DataStore } from "foundry-data";
-import type { OAuth2ActionPolicyMap } from "./actions.js";
-import { createOAuth2ActionDefinitions } from "./actions.js";
+import type { OAuth2ActionOptionsMap, OAuth2ActionPolicyMap } from "./actions.js";
+import { createOAuth2ActionDefinitions, oauth2ActionOptionsFromPolicies } from "./actions.js";
 import {
   OAuthProviderRegistry,
   OAuthService,
@@ -40,6 +40,7 @@ export interface OAuth2ModuleOptions {
     connections?: OAuthConnectionRepository;
     authorizationFlows?: OAuthAuthorizationFlowRepository;
   };
+  actions?: OAuth2ActionOptionsMap;
   actionPolicies?: OAuth2ActionPolicyMap;
   login?: {
     policy?: OAuth2LoginPolicy;
@@ -82,7 +83,7 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
     data: {
       entities: oauth2DataEntities
     },
-    actions: createOAuth2ActionDefinitions(options.actionPolicies),
+    actions: createOAuth2ActionDefinitions(options.actions ?? oauth2ActionOptionsFromPolicies(options.actionPolicies)),
     register(runtime: FoundryRuntime) {
       const auth = runtime.services.auth as AuthenticationService | undefined;
       const sessionIssuer = runtime.services.sessionIssuer as SessionIssuer | undefined;

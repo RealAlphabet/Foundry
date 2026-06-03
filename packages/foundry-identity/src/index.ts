@@ -14,6 +14,8 @@ import {
   createAuthModule,
   requireAuth,
   type AuthFlowManager,
+  type AuthActionName,
+  type AuthActionOptions,
   type AuthModule,
   type CaptchaProvider,
   type PasskeyAssertionVerifier,
@@ -30,6 +32,7 @@ import {
   type OAuth2LoginPolicy,
   type OAuth2ProvisioningPolicy,
   type OAuth2ActionPolicyMap,
+  type OAuth2ActionOptionsMap,
   type OAuth2Module,
   type OAuth2ProviderInput,
   type OAuth2UserProvisioner,
@@ -59,6 +62,9 @@ export interface FoundryIdentityPresetOptions {
     captchaProviders?: CaptchaProvider[];
     challengeTtlMs?: number;
   };
+  auth?: {
+    actions?: Partial<Record<AuthActionName, AuthActionOptions>>;
+  };
   passkeys?: {
     assertionVerifier?: PasskeyAssertionVerifier;
   };
@@ -74,6 +80,7 @@ export interface FoundryIdentityPresetOptions {
     allowedRedirectUris?: readonly string[];
     authorizationFlowTtlMs?: number;
     actionPolicies?: OAuth2ActionPolicyMap;
+    actions?: OAuth2ActionOptionsMap;
     login?: {
       policy?: OAuth2LoginPolicy;
     };
@@ -112,6 +119,7 @@ export async function createFoundryIdentityPreset(options: FoundryIdentityPreset
 
   const authModule = createAuthModule({
     encryptionKey: options.encryptionKey,
+    actions: options.auth?.actions,
     security: options.security,
     passkeys: options.passkeys,
     session: options.session,
@@ -127,6 +135,7 @@ export async function createFoundryIdentityPreset(options: FoundryIdentityPreset
     discord: options.oauth2?.discord,
     allowedRedirectUris: options.oauth2?.allowedRedirectUris,
     authorizationFlowTtlMs: options.oauth2?.authorizationFlowTtlMs,
+    actions: options.oauth2?.actions,
     actionPolicies: options.oauth2?.actionPolicies,
     login: options.oauth2?.login,
     connection: options.oauth2?.connection,

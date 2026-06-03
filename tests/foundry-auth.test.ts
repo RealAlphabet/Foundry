@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes } from "node:crypto";
-import { createAuthModule, type AuthMethodProvider, type PasskeyAssertionVerifier } from "../packages/foundry-auth/src/index.js";
+import { authActionNames, createAuthModule, type AuthMethodProvider, type PasskeyAssertionVerifier } from "../packages/foundry-auth/src/index.js";
 import { FoundryDataRuntime, SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { ActionPipeline, createNoopObservability, FoundryModuleRegistry, type FoundryRuntime } from "../src/index.js";
 
@@ -182,5 +182,35 @@ test("foundry-auth rejects invalid session ttl", async () => {
     /session\.ttlMs must be a positive safe integer/
   );
 
+  await data.store.close?.();
+});
+
+test("foundry-auth action options can block password login before credentials", async () => {
+  const { modules, data } = setupRuntime();
+  const authModule = createAuthModule({
+    encryptionKey: randomBytes(32),
+    routes: { enabled: false },
+    actions: {
+      [authActionNames.loginPassword]: {
+        checks: [
+          {
+            name: "auth.login.check.denied",
+            evaluate() {
+              return { effect: "deny", reason: "auth_login_check_denied", message: "Auth login check denied" };
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  await modules.register(authModule);
+  const result = await authModule.services!.auth.login({
+    email: "missing@example.test",
+    password: "correct horse battery staple"
+  });
+
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "auth_login_check_denied");
   await data.store.close?.();
 });

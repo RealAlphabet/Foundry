@@ -117,7 +117,7 @@ Recommande en production :
 - `storage.object.complete_upload`: `acl: "required"` ;
 - `storage.object.create_upload`: `acl: "required"` si les buckets existent deja et doivent etre controles par ACL.
 
-Pour `storage.bucket.create`, preferer une policy ou une route admin dediee, car la ressource n'existe pas encore.
+Pour `storage.bucket.create`, preferer une policy ou une action admin generee plus tard par `foundry-admin`, car la ressource n'existe pas encore.
 
 ## Separation Des Responsabilites
 
@@ -135,4 +135,4 @@ ACL gere les decisions produit :
 - qui peut supprimer ;
 - qui peut uploader dans quel bucket ;
 - quels buckets une organisation peut utiliser ;
-- quelles ressources un admin peut operer.
+- quelles ressources un futur module Admin pourra operer.

@@ -3,14 +3,14 @@ import type { ActionTransactionManager } from "foundation-core";
 import type { AuthenticationService } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
-import type { BusinessActionPolicyMap } from "./core/actions.js";
+import type { BusinessActionOptionsMap, BusinessActionPolicyMap } from "./core/actions.js";
 import type { AmountPolicy } from "./core/types.js";
 import type { BusinessRepositories, BusinessTransactionManager } from "./core/repositories.js";
 import type { BusinessPolicyRegistry } from "./core/policies.js";
 import type { CouponEffectProcessorRegistry } from "./core/effects.js";
 import type { WalletResolver } from "./core/wallet-resolution.js";
 import type { PriceResolver } from "./core/price-resolution.js";
-import { createBusinessActionDefinitions } from "./core/actions.js";
+import { businessActionOptionsFromPolicies, createBusinessActionDefinitions } from "./core/actions.js";
 import { createBusinessServices, type BusinessServices } from "./core/services.js";
 import { createBusinessRoutes } from "./api/business-routes.js";
 import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrastructure/sqlite/index.js";
@@ -23,6 +23,7 @@ export interface BusinessModuleOptions {
   amountPolicy?: AmountPolicy;
   walletResolver?: WalletResolver;
   priceResolver?: PriceResolver;
+  actions?: BusinessActionOptionsMap;
   actionPolicies?: BusinessActionPolicyMap;
   sqlite?: SQLiteBusinessOptions;
 }
@@ -35,7 +36,7 @@ export interface BusinessModule extends FoundryModule {
 export function createBusinessModule(options: BusinessModuleOptions = {}): BusinessModule {
   const module: BusinessModule = {
     name: "foundry-business",
-    actions: createBusinessActionDefinitions(options.actionPolicies),
+    actions: createBusinessActionDefinitions(options.actions ?? businessActionOptionsFromPolicies(options.actionPolicies)),
     register(runtime: FoundryRuntime) {
       const auth = runtime.services.auth as AuthenticationService | undefined;
       const events = runtime.services.events as EventBus | undefined;

@@ -99,6 +99,29 @@ test("foundation-core keeps adapter dependencies in approved locations", async (
   assert.deepEqual(violations, []);
 });
 
+test("storage module does not expose hardcoded admin routes", async () => {
+  const files = await listFiles(path.join(root, "packages", "foundry-storage", "src"));
+  const forbiddenPatterns = [
+    /\bcreateStorageAdminRoutes\b/,
+    /\bStorageAdminApiOptions\b/,
+    /\badminAuthorize\b/,
+    /mountPath\s*\?\?\s*`\$\{mountPath\}\/admin`/,
+    /router\.get\(["']\/diagnostics["']/
+  ];
+  const violations: string[] = [];
+
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    for (const pattern of forbiddenPatterns) {
+      if (pattern.test(source)) {
+        violations.push(`${relative(file)} contains ${pattern.source}`);
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
 async function listFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
   const files = await Promise.all(entries.map(async (entry) => {
