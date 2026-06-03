@@ -1,10 +1,9 @@
 import { Router, type Request, type RequestHandler } from "express";
+import { requireAuth, type AuthenticationService } from "foundry-auth";
 import {
   DomainError,
-  requireAuth,
   type ActionInterruption,
-  type ActionRunner,
-  type AuthenticationService
+  type ActionRunner
 } from "foundation-core";
 import type { StorageServices } from "../core/services.js";
 import type { StorageBucketUploadPolicy, SubjectReference } from "../core/types.js";
@@ -210,7 +209,8 @@ function actionContext(
   metadata: Record<string, unknown> = {}
 ) {
   return {
-    userId: subject.id,
+    subject,
+    actor: subject,
     actorId: subject.id,
     subjectKey: `${subject.type}:${subject.id}`,
     ipAddress: req.ip,

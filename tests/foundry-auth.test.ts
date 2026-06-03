@@ -29,7 +29,6 @@ function setupRuntime() {
 test("foundry-auth module registers services and supports register/login", async () => {
   const { runtime, modules, data } = setupRuntime();
   const authModule = createAuthModule({
-    databasePath: ":memory:",
     encryptionKey: randomBytes(32),
     routes: { enabled: false }
   });

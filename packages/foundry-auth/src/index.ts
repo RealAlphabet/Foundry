@@ -1,22 +1,6 @@
+export * from "./api/index.js";
+export * from "./core/index.js";
 export * from "./entities.js";
+export * from "./infrastructure/index.js";
 export * from "./module.js";
-
-export {
-  AuthenticationService,
-  BackupCodeService,
-  PasskeyService,
-  TotpService,
-  SecurityService,
-  SecurityPolicyRegistry,
-  SimplePasswordPolicy
-} from "foundation-core";
-
-export type {
-  AuthFlowManager,
-  AuthFlowResult,
-  CaptchaProvider,
-  PasskeyAssertionVerifier,
-  PasswordPolicy,
-  SecurityPolicyMap,
-  SimplePasswordPolicyOptions
-} from "foundation-core";
+export * from "./security/index.js";

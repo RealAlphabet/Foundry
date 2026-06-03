@@ -4,7 +4,7 @@ import type { OAuthConnection } from "./types.js";
 export class OAuthClient {
   constructor(
     private readonly http: FoundationHttpClient,
-    private readonly basePath = "/oauth"
+    private readonly basePath = "/oauth2"
   ) {}
 
   async connect(provider: string, redirectUri: string, scopes?: string[]): Promise<{ authorizationUrl: string; state: string }> {

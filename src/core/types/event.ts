@@ -1,15 +1,6 @@
 import type { EntityId, ISODateString } from "./common.js";
 
-export type FoundationEventType =
-  | "user.created"
-  | "user.updated"
-  | "session.created"
-  | "session.revoked"
-  | "oauth.connected"
-  | "oauth.disconnected"
-  | "totp.enabled"
-  | "totp.disabled"
-  | (string & {});
+export type FoundationEventType = string & {};
 
 export interface FoundationEvent<TPayload = unknown> {
   id: EntityId;

@@ -53,7 +53,8 @@ test("module registry rejects duplicate modules", async () => {
 });
 
 test("foundry kernel starts without identity services", async () => {
-  const kernel = createFoundryKernel({ databasePath: ":memory:" });
+  const store = new SQLiteDataStore({ path: ":memory:" });
+  const kernel = createFoundryKernel({ data: { store } });
 
   assert.equal(kernel.services.auth, undefined);
   assert.ok(kernel.runtime.data);
@@ -208,7 +209,7 @@ test("module registry registers declared ACL rules and resource loaders", async 
 
   const result = await actions.run(
     "module.acl-action",
-    { userId: "intruder", target: { type: "resource", id: "r1" } },
+    { subject: { type: "user", id: "intruder" }, target: { type: "resource", id: "r1" } },
     () => "never"
   );
   assert.deepEqual(result, {

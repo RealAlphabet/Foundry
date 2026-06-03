@@ -8,12 +8,6 @@ export class DomainError extends Error {
   }
 }
 
-export class UnauthorizedError extends DomainError {
-  constructor(message = "Unauthorized") {
-    super(message, "unauthorized", 401);
-  }
-}
-
 export class NotFoundError extends DomainError {
   constructor(message = "Resource not found") {
     super(message, "not_found", 404);

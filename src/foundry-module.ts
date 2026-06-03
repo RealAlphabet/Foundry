@@ -4,6 +4,7 @@ import type { ActionDefinition } from "./core/actions/index.js";
 import type { AclResourceLoader, AclRule } from "foundry-acl";
 import type { PolicyDefinition } from "foundry-policy";
 import type { DiagnosticsProvider, FoundryObservability, HealthCheck } from "foundry-observability";
+import type { DataStore } from "foundry-data";
 
 export interface FoundryRuntime {
   app: Express;
@@ -41,6 +42,7 @@ export interface FoundryModuleDataDefinition {
 }
 
 export interface FoundryRuntimeDataPort {
+  readonly store: DataStore;
   registerModuleData(moduleName: string, data: FoundryModuleDataDefinition): Promise<void> | void;
 }
 

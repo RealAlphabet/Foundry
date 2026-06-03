@@ -31,9 +31,9 @@ import {
   MemoryRateLimitStore,
   RateLimitCheck,
   TurnstileCaptchaProvider,
-  createFoundationCore,
   requireAuth
 } from "foundation-core";
+import { createFoundryIdentityPreset } from "foundry-identity";
 
 const app = express();
 const rateLimitStore = new MemoryRateLimitStore();
@@ -42,7 +42,7 @@ const turnstile = new TurnstileCaptchaProvider({
   secretKey: process.env.TURNSTILE_SECRET_KEY!
 });
 
-const foundation = createFoundationCore({
+const foundation = await createFoundryIdentityPreset({
   databasePath: process.env.DATABASE_PATH ?? "foundation.sqlite",
   encryptionKey: Buffer.from(process.env.ENCRYPTION_KEY_HEX!, "hex"),
   security: {
@@ -73,7 +73,7 @@ const foundation = createFoundationCore({
       ]
     }
   },
-  oauth: {
+  oauth2: {
     google: {
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!
@@ -97,8 +97,6 @@ app.get(
 app.listen(4000);
 ```
 
-`createFoundationCore(...)` est la facade compatible du preset identity.
-
 Pour un runtime sans Auth/OAuth2 preinstalle :
 
 ```ts
@@ -117,7 +115,7 @@ Dans ce mode, les routes Foundation Core sont disponibles sous :
 /foundation/auth/login
 /foundation/auth/me
 /foundation/sessions
-/foundation/oauth/connections
+/foundation/oauth2/connections
 ```
 
 ## Middleware d'authentification

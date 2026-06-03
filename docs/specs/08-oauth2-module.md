@@ -16,9 +16,9 @@ Il gere des connexions externes liees a un subject.
 - `oauth2ActionNames` ;
 - `createOAuth2ActionDefinitions` ;
 - `OAuthProviderRegistry` ;
-- les strategies compatibles Google/Discord historiques.
+- les strategies Google/Discord.
 
-Core garde encore `OAuthService` et les exports historiques pendant la migration.
+Core garde encore quelques types/services OAuth bas niveau, mais les routes OAuth2 canoniques vivent dans le module.
 
 ## Concepts
 
@@ -130,7 +130,7 @@ Routes optionnelles :
 /oauth2/connections/:id
 ```
 
-Par compatibilite, le module monte par defaut les routes historiques sur `/oauth`.
+Le module monte par defaut ces routes sur `/oauth2`.
 
 Le developpeur peut choisir :
 
@@ -147,7 +147,7 @@ foundry.register(
 
 ## Persistence
 
-Avec le repository SQLite historique, `oauth_connections.user_id` reference `users.id`.
+Avec le repository SQLite actuel, `oauth_connections.user_id` reference `users.id`.
 
 Donc en SQLite actuel, OAuth2 doit soit :
 
@@ -155,37 +155,31 @@ Donc en SQLite actuel, OAuth2 doit soit :
 - recevoir un `repositories.connections` compatible ;
 - utiliser un adapter futur qui modelise cette contrainte differemment.
 
-Exemple avec le repository Core existant pendant la transition :
+Exemple avec connexion SQLite partagee :
 
 ```ts
 foundry.register(
   createOAuth2Module({
     encryptionKey,
     providers: [myProvider],
-    repositories: {
-      connections: foundry.repositories.oauthConnections
-    }
+    connection
   })
 );
 ```
 
 ## Migration depuis l'etat actuel
 
-Aujourd'hui :
-
-- OAuthService est dans Core ;
-- Google/Discord sont configures dans `createFoundationCore` ;
-- repository SQLite est specifique.
-
 Fait :
 
 - `createOAuth2Module` ;
 - provider registry extensible ;
-- actions OAuth2 declaratives.
+- actions OAuth2 declaratives ;
+- routes OAuth2 via action pipeline ;
+- data declarations OAuth2 ;
+- montage par defaut sur `/oauth2`.
 
 Reste :
 
-- data declarations OAuth2 ;
 - policies link/login/usage ;
 - integration Auth login optionnelle ;
-- deplacement physique des sources hors Core.
+- migration complete des repositories vers `foundry-data`.

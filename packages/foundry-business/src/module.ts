@@ -1,5 +1,6 @@
-import type { AuthenticationService, FoundryModule, FoundryRuntime } from "foundation-core";
+import type { FoundryModule, FoundryRuntime } from "foundation-core";
 import type { ActionTransactionManager } from "foundation-core";
+import type { AuthenticationService } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
 import type { BusinessActionPolicyMap } from "./core/actions.js";

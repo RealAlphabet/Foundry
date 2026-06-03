@@ -94,7 +94,7 @@ test("business action definitions can block before service handlers", async () =
 
   const result = await actions.run(
     businessActionNames.productPurchase,
-    { userId: "user-1", target: { type: "business.product", id: "product-1" } },
+    { subject: { type: "user", id: "user-1" }, target: { type: "business.product", id: "product-1" } },
     () => {
       handlerCalled = true;
       return "never";

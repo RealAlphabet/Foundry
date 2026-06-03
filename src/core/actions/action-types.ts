@@ -1,12 +1,6 @@
 import type { FoundryObservability } from "foundry-observability";
 import type { AclEngine, AclResourceResolver } from "foundry-acl";
 import type { PolicyEngine, PolicySet } from "foundry-policy";
-import type {
-  BlockedResult,
-  ChallengeRequiredResult,
-  SecurityChallenge,
-  SecurityFlowInterruption
-} from "../security/security-types.js";
 
 export type ActionName = string & {};
 export type ActionTransactionMode = "required" | "optional" | "none";
@@ -16,10 +10,9 @@ export interface ActionContext {
   action?: ActionName;
   flowId?: string;
   subjectKey?: string;
+  subject?: { type: string; id: string };
+  actor?: { type: string; id: string };
   actorId?: string;
-  sessionId?: string;
-  userId?: string;
-  email?: string;
   ipAddress?: string;
   userAgent?: string;
   target?: { type: string; id?: string };
@@ -37,6 +30,30 @@ export interface NormalizedActionContext extends ActionContext {
   startedAt: Date;
 }
 
+export interface ActionChallenge {
+  type: string;
+  provider?: string;
+  name?: string;
+  siteKey?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface ChallengeRequiredResult {
+  status: "challenge_required";
+  flowId: string;
+  challenges: ActionChallenge[];
+  expiresAt: string;
+}
+
+export interface BlockedResult {
+  status: "blocked";
+  reason: string;
+  message?: string;
+  retryAfterSeconds?: number;
+}
+
+export type ActionInterruption = BlockedResult | ChallengeRequiredResult;
+
 export type ActionDecision =
   | { effect: "allow" }
   | {
@@ -47,12 +64,10 @@ export type ActionDecision =
     }
   | {
       effect: "challenge";
-      challenge: SecurityChallenge;
+      challenge: ActionChallenge;
       flowId: string;
       expiresAt: string;
     };
-
-export type ActionInterruption = BlockedResult | ChallengeRequiredResult;
 
 export interface ActionCheck {
   name: string;
@@ -64,15 +79,14 @@ export interface ActionTransactionManager {
 }
 
 export interface ActionSecurityPort {
-  interruptIfNeeded(action: string, input?: Record<string, unknown>): Promise<SecurityFlowInterruption | null>;
+  interruptIfNeeded(action: string, input?: Record<string, unknown>): Promise<ActionInterruption | null>;
   consumeFlow(input: {
     flowId: string;
     action: string;
     subjectKey?: string;
+    subject?: { type: string; id: string };
+    actor?: { type: string; id: string };
     actorId?: string;
-    sessionId?: string;
-    userId?: string;
-    email?: string;
     ipAddress?: string;
     userAgent?: string;
     target?: { type: string; id?: string };
@@ -134,6 +148,7 @@ export interface ActionAclPipelinePort {
 
 export interface ActionRunner {
   register(definition: ActionDefinition): void;
+  setSecurity?(security: ActionSecurityPort | undefined): void;
   run<T>(
     action: ActionName,
     context: ActionContext,

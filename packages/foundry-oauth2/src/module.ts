@@ -1,28 +1,26 @@
 import type {
-  AuthenticationService,
   FoundryModule,
-  FoundryRuntime,
-  OAuthClientConfig,
-  OAuthConnectionRepository,
-  OAuthProviderStrategy
+  FoundryRuntime
 } from "foundation-core";
+import type { AuthenticationService } from "foundry-auth";
+import { AesGcmSecretCipher } from "foundry-auth";
 import type { EventBus } from "foundry-events";
-import {
-  AesGcmSecretCipher,
-  DiscordOAuthStrategy,
-  GoogleOAuthStrategy,
-  OAuthProviderRegistry,
-  OAuthService,
-  SQLiteConnection,
-  SQLiteOAuthConnectionRepository
-} from "foundation-core";
+import type { DataStore } from "foundry-data";
 import type { OAuth2ActionPolicyMap } from "./actions.js";
 import { createOAuth2ActionDefinitions } from "./actions.js";
+import {
+  OAuthProviderRegistry,
+  OAuthService,
+  type OAuthConnectionRepository,
+  type OAuthProviderStrategy
+} from "./core/index.js";
 import { oauth2DataEntities } from "./entities.js";
+import { createDataOAuth2Repositories } from "./infrastructure/data/index.js";
+import { DiscordOAuthStrategy, GoogleOAuthStrategy, type OAuthClientConfig } from "./infrastructure/providers/index.js";
 import { createOAuth2Routes } from "./routes.js";
 
 export interface OAuth2ModuleOptions {
-  databasePath?: string;
+  data?: DataStore;
   encryptionKey: Buffer;
   mountPath?: string;
   routes?: {
@@ -55,13 +53,6 @@ export interface OAuth2ModuleRepositories {
 }
 
 export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
-  const connection = options.repositories?.connections
-    ? undefined
-    : new SQLiteConnection({ path: options.databasePath ?? "foundry-oauth2.sqlite" });
-  const repositories: OAuth2ModuleRepositories = {
-    connections: options.repositories?.connections ?? new SQLiteOAuthConnectionRepository(connection!.db)
-  };
-
   const module: OAuth2Module = {
     name: "foundry-oauth2",
     version: "0.1.0",
@@ -79,24 +70,35 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
       if (!auth || !events) {
         throw new Error("Foundry OAuth2 requires auth and events services");
       }
+      const repositories = createOAuth2Repositories(options, runtime);
 
       const registry = createOAuthProviderRegistry(options);
       const oauth = new OAuthService(registry, repositories.connections, new AesGcmSecretCipher(options.encryptionKey), events);
       module.services = { oauth, providers: registry };
       module.repositories = repositories;
-      module.close = () => connection?.close();
 
       runtime.services.oauth = oauth;
       runtime.services.oauth2 = oauth;
       runtime.repositories.oauthConnections = repositories.connections;
 
       if (options.routes?.enabled !== false) {
-        runtime.mount(options.mountPath ?? "/oauth", createOAuth2Routes({ auth, oauth, actions: runtime.actions }));
+        runtime.mount(options.mountPath ?? "/oauth2", createOAuth2Routes({ auth, oauth, actions: runtime.actions }));
       }
     }
   };
 
   return module;
+}
+
+function createOAuth2Repositories(options: OAuth2ModuleOptions, runtime: FoundryRuntime): OAuth2ModuleRepositories {
+  if (options.repositories?.connections) {
+    return { connections: options.repositories.connections };
+  }
+  const store = options.data ?? runtime.data?.store;
+  if (!store) {
+    throw new Error("Foundry OAuth2 requires a FoundryDataRuntime or an explicit DataStore");
+  }
+  return createDataOAuth2Repositories(store);
 }
 
 function createOAuthProviderRegistry(options: OAuth2ModuleOptions): OAuthProviderRegistry {

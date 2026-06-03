@@ -4,9 +4,9 @@ Objectif : finir la separation entre kernel, modules identity, data runtime et a
 
 ## 1. OAuth2 via ActionPipeline
 
-Etat actuel : `foundry-oauth2` declare les actions, mais les routes historiques appellent encore directement `OAuthService`.
+Etat : fait.
 
-A faire :
+Fait :
 
 - faire passer les routes OAuth2 du module par `runtime.actions.run(...)` ;
 - couvrir `oauth2.connection.start_link`, `oauth2.connection.complete_link`, `oauth2.connection.disconnect`, `oauth2.connection.use` ;
@@ -18,22 +18,22 @@ Critere de fin : un developpeur peut brancher policies, rate limits, captcha, ho
 
 ## 2. Kernel Et Preset Identity
 
-Etat actuel : `createFoundationCore(...)` instancie encore Auth/OAuth inline.
+Etat : fait.
 
-A faire :
+Fait :
 
 - introduire `createFoundryKernel(...)` pour le runtime pur ;
-- introduire `createFoundryIdentityPreset(...)` pour Auth + OAuth2 + security + routes historiques ;
-- garder `createFoundationCore(...)` comme facade compatible ;
+- introduire `createFoundryIdentityPreset(...)` dans `foundry-identity` pour Auth + OAuth2 + security ;
+- supprimer la facade `createFoundationCore(...)` ;
 - eviter toute dependance du kernel pur vers Business, Storage, Auth ou OAuth2.
 
-Critere de fin : `createFoundryKernel(...)` peut demarrer sans Auth/OAuth2, et `createFoundationCore(...)` reste compatible.
+Critere de fin : `createFoundryKernel(...)` peut demarrer sans Auth/OAuth2.
 
 ## 3. Data Declarations Auth/OAuth2
 
-Etat actuel : Business/Storage declarent leurs entites, Auth/OAuth2 pas encore.
+Etat : fait.
 
-A faire :
+Fait :
 
 - declarer les entites Auth via `foundry-data` ;
 - declarer l'entite OAuth2 connection ;
@@ -44,26 +44,25 @@ Critere de fin : le runtime data voit les declarations Auth/OAuth2 et peut les m
 
 ## 4. Extraction Physique Auth/OAuth2
 
-Etat actuel : les packages existent, mais beaucoup de sources vivent encore dans `src/core/*`.
+Etat : partiel.
 
-A faire :
+Reste :
 
 - deplacer progressivement les sources Auth vers `packages/foundry-auth/src/*` ;
 - deplacer progressivement les sources OAuth2 vers `packages/foundry-oauth2/src/*` ;
-- garder les exports Core de compatibilite ;
+- supprimer progressivement les exports Core de compatibilite une fois les imports internes migrés ;
 - ne pas introduire de dependance inverse Core -> Auth/OAuth2 dans le kernel.
 
-Critere de fin : les nouvelles sources canoniques sont dans les packages modules, Core sert de facade de compatibilite.
+Critere de fin : les nouvelles sources canoniques sont dans les packages modules, Core ne contient plus de logique identity.
 
 ## 5. SDK Et Docs
 
-Etat actuel : le client expose encore surtout la facade historique.
+Etat : fait pour OAuth2.
 
-A faire :
+Fait :
 
-- documenter `createFoundryKernel`, `createFoundryIdentityPreset`, `createFoundationCore` ;
+- documenter `createFoundryKernel` et `createFoundryIdentityPreset` ;
 - documenter OAuth2 module + actions + policies ;
-- garder `client.oauth` compatible ;
-- preparer l'evolution vers un client `oauth2` explicite.
+- exposer `client.oauth2` sans alias `/oauth`.
 
-Critere de fin : un developpeur peut choisir entre kernel pur, preset identity et facade compatible sans deviner l'architecture.
+Critere de fin : un developpeur peut choisir entre kernel pur et preset identity sans deviner l'architecture.

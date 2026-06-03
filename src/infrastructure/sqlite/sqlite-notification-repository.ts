@@ -15,11 +15,12 @@ export class SQLiteNotificationRepository implements NotificationRepository {
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     this.db.prepare(`
-      INSERT INTO notifications (id, user_id, channel, subject, payload_json, created_at, sent_at)
-      VALUES (?, ?, ?, ?, ?, ?, NULL)
+      INSERT INTO notifications (id, recipient_type, recipient_id, channel, subject, payload_json, created_at, sent_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
     `).run(
       id,
-      input.userId ?? null,
+      input.recipient?.type ?? null,
+      input.recipient?.id ?? null,
       input.channel,
       input.subject ?? null,
       JSON.stringify(input.payload),

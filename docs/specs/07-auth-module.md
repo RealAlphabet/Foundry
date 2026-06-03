@@ -4,7 +4,7 @@
 
 Extraire l'auth hors du kernel.
 
-`foundry-auth` devient responsable de l'identite applicative. Le kernel garde le runtime, l'action pipeline, les ports transversaux et les exports de compatibilite pendant la migration.
+`foundry-auth` devient responsable de l'identite applicative. Le kernel garde le runtime, l'action pipeline et les ports transversaux.
 
 ## Etat implementation
 
@@ -102,12 +102,11 @@ Routes auth pretes a l'emploi optionnelles :
 Le developpeur peut les desactiver.
 
 ```ts
+import { createFoundryKernel } from "foundation-core";
 import { createAuthModule } from "foundry-auth";
-import { createFoundationCore } from "foundation-core";
 
-const foundry = createFoundationCore({
-  databasePath: "app.sqlite",
-  encryptionKey
+const foundry = createFoundryKernel({
+  databasePath: "app.sqlite"
 });
 
 foundry.register(
@@ -177,7 +176,7 @@ Auth decide de creer une session apres validation des policies OAuth2 login.
 
 ## Migration depuis l'etat actuel
 
-Aujourd'hui les sources historiques auth sont encore dans Core et re-exportees pour compatibilite.
+Aujourd'hui certaines sources bas niveau auth vivent encore dans Core.
 
 Cible :
 
@@ -185,11 +184,10 @@ Cible :
 - actions auth avec handlers specialises par operation sensible ;
 - routes auth qui passent systematiquement par l'action pipeline ;
 - extraction des sources services/repositories vers `foundry-auth` ;
-- SDK auth separe ou facade compatible temporaire.
+- SDK auth separe.
 
 ## Limites temporaires
 
-- `createFoundationCore(...)` instancie encore auth inline pour rester utilisable pendant la migration.
 - `foundry-auth` utilise encore les adapters SQLite de Core.
 - OAuth2 n'est pas inclus dans `foundry-auth`.
-- Les routes auth historiques restent compatibles, mais le futur point d'entree recommande est le module.
+- Le point d'entree recommande est le module.

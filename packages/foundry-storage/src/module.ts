@@ -3,10 +3,10 @@ import type {
   ActionAclMode,
   ActionCheck,
   ActionHooks,
-  AuthenticationService,
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
+import type { AuthenticationService } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
 import type { PolicySet } from "foundry-policy";

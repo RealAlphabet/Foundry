@@ -1,7 +1,7 @@
-import type { EntityId, Notification, NotificationChannel } from "../types/index.js";
+import type { EntityId, Notification, NotificationChannel, SubjectReference } from "../types/index.js";
 
 export interface NewNotification {
-  userId?: EntityId;
+  recipient?: SubjectReference;
   channel: NotificationChannel;
   subject?: string;
   payload: unknown;

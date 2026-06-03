@@ -12,6 +12,7 @@
     "packages/foundry-events",
     "packages/foundry-observability",
     "packages/foundry-auth",
+    "packages/foundry-identity",
     "packages/foundry-oauth2",
     "packages/foundry-business",
     "packages/foundry-business-client",

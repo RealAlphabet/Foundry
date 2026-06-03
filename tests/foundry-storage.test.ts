@@ -164,7 +164,7 @@ test("storage action definitions use module transaction manager", async () => {
       transactionManager: actionManager
     });
 
-    const result = await pipeline.run("storage.bucket.create", { userId: "admin" }, () =>
+    const result = await pipeline.run("storage.bucket.create", { subject: { type: "user", id: "admin" } }, () =>
       services.buckets.create({ key: "exports" })
     );
     assert.equal("key" in result && result.key, "exports");
@@ -257,7 +257,7 @@ test("storage ACL loaders can protect storage actions through the action pipelin
 
     const result = await pipeline.run(
       "storage.object.delete",
-      { userId: "intruder", target: { type: "storage.object", id: object.id } },
+      { subject: { type: "user", id: "intruder" }, target: { type: "storage.object", id: object.id } },
       () => services.objects.delete(user("intruder"), object.id)
     );
 

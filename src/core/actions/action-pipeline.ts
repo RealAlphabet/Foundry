@@ -16,9 +16,9 @@ import type {
   ActionSecurityPort,
   ActionTransactionManager,
   ActionTransactionMode,
-  NormalizedActionContext
+  NormalizedActionContext,
+  ActionChallenge
 } from "./action-types.js";
-import type { SecurityChallenge } from "../security/security-types.js";
 
 export class ActionPipelineError extends Error {
   constructor(
@@ -33,7 +33,7 @@ export class ActionPipelineError extends Error {
 export class ActionPipeline implements ActionRunner {
   private readonly definitions = new Map<string, ActionDefinition>();
   private readonly observability: FoundryObservability;
-  private readonly security?: ActionSecurityPort;
+  private security?: ActionSecurityPort;
   private readonly policies?: PolicyEngine;
   private readonly acl?: ActionAclPipelinePort;
   private readonly transactionManager?: ActionTransactionManager;
@@ -56,6 +56,10 @@ export class ActionPipeline implements ActionRunner {
       throw new ActionPipelineError(`Action already registered: ${definition.name}`, "action_already_registered");
     }
     this.definitions.set(definition.name, definition);
+  }
+
+  setSecurity(security: ActionSecurityPort | undefined): void {
+    this.security = security;
   }
 
   async run<T>(
@@ -117,10 +121,9 @@ export class ActionPipeline implements ActionRunner {
           flowId: normalized.flowId,
           action,
           subjectKey: normalized.subjectKey,
+          subject: normalized.subject,
+          actor: normalized.actor,
           actorId: normalized.actorId,
-          sessionId: normalized.sessionId,
-          userId: normalized.userId,
-          email: normalized.email,
           ipAddress: normalized.ipAddress,
           userAgent: normalized.userAgent,
           target: normalized.target,
@@ -152,10 +155,9 @@ export class ActionPipeline implements ActionRunner {
     return this.security.interruptIfNeeded(action, {
       flowId: context.flowId,
       subjectKey: context.subjectKey,
+      subject: context.subject,
+      actor: context.actor,
       actorId: context.actorId,
-      sessionId: context.sessionId,
-      userId: context.userId,
-      email: context.email,
       ipAddress: context.ipAddress,
       userAgent: context.userAgent,
       target: context.target,
@@ -296,11 +298,10 @@ export class ActionPipeline implements ActionRunner {
 function toPolicyContext(context: NormalizedActionContext): PolicyContext {
   return {
     action: context.action,
-    subject: context.userId ? { type: "user", id: context.userId } : undefined,
-    actor: context.actorId ? { type: "user", id: context.actorId } : undefined,
+    subject: context.subject,
+    actor: context.actor ?? (context.actorId ? { type: "actor", id: context.actorId } : undefined),
     subjectKey: context.subjectKey,
     actorId: context.actorId,
-    userId: context.userId,
     target: context.target,
     request: context.request,
     now: context.startedAt,
@@ -316,7 +317,7 @@ function policyResultToInterruption(result: PolicyEvaluationResult): ActionInter
     return {
       status: "challenge_required",
       flowId: result.flowId,
-      challenges: [result.challengeDefinition as SecurityChallenge],
+      challenges: [result.challengeDefinition as ActionChallenge],
       expiresAt: result.expiresAt
     };
   }
@@ -329,7 +330,8 @@ function policyResultToInterruption(result: PolicyEvaluationResult): ActionInter
 }
 
 function toAclSubject(context: NormalizedActionContext): AclSubject | undefined {
-  if (context.userId) return { type: "user", id: context.userId };
+  if (context.subject) return context.subject;
+  if (context.actor) return context.actor;
   if (context.actorId) return { type: "actor", id: context.actorId };
   return undefined;
 }
@@ -384,7 +386,6 @@ function normalizeContext(action: ActionName, context: ActionContext): Normalize
   return {
     ...context,
     action,
-    email: context.email?.toLowerCase(),
     metadata: context.metadata ?? {},
     startedAt: new Date()
   };

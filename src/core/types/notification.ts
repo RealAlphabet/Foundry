@@ -1,10 +1,10 @@
-import type { EntityId, ISODateString } from "./common.js";
+import type { EntityId, ISODateString, SubjectReference } from "./common.js";
 
 export type NotificationChannel = "email" | "webhook" | "in_app" | (string & {});
 
 export interface Notification {
   id: EntityId;
-  userId?: EntityId;
+  recipient?: SubjectReference;
   channel: NotificationChannel;
   subject?: string;
   payload: unknown;

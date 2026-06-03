@@ -1,15 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { requireAuth, type AuthenticationService } from "foundry-auth";
 import {
-  requireAuth,
   type ActionContext,
   type ActionInterruption,
-  type ActionRunner,
-  type AuthenticationService,
-  type OAuthService
+  type ActionRunner
 } from "foundation-core";
 import { oauth2ActionNames, type OAuth2ActionName } from "./actions.js";
+import type { OAuthService } from "./core/index.js";
 
 export interface OAuth2RoutesOptions {
   auth: AuthenticationService;
@@ -123,9 +122,9 @@ function actionContext(
 ): ActionContext {
   return {
     action,
-    userId: req.user!.id,
+    subject: { type: "user", id: req.user!.id },
+    actor: { type: "user", id: req.user!.id },
     actorId: req.user!.id,
-    sessionId: req.session?.id,
     subjectKey: `user:${req.user!.id}`,
     ipAddress: req.ip,
     userAgent: req.header("user-agent") ?? undefined,
@@ -135,7 +134,11 @@ function actionContext(
       path: req.path,
       route: typeof req.route?.path === "string" ? req.route.path : undefined
     },
-    metadata
+    metadata: {
+      ...metadata,
+      userId: req.user!.id,
+      sessionId: req.session?.id
+    }
   };
 }
 

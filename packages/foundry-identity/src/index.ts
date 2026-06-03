@@ -1,0 +1,129 @@
+import type {
+  ActionAclPipelinePort,
+  ActionDefinition,
+  EventRepository,
+  FoundryKernel,
+  FoundryObservability,
+} from "foundation-core";
+import {
+  createEventRoutes,
+  createFoundryKernel,
+  errorMiddleware
+} from "foundation-core";
+import {
+  createAuthModule,
+  requireAuth,
+  type AuthFlowManager,
+  type AuthModule,
+  type CaptchaProvider,
+  type PasskeyAssertionVerifier,
+  type PasswordPolicy,
+  type SecurityPolicyMap,
+  type SecurityPolicyRegistry,
+  type SecurityService,
+  type SimplePasswordPolicyOptions
+} from "foundry-auth";
+import { FoundryDataRuntime, SQLiteDataStore, type DataStore } from "foundry-data";
+import {
+  createOAuth2Module,
+  type OAuth2ActionPolicyMap,
+  type OAuth2Module,
+  type OAuth2ProviderInput,
+  type OAuthClientConfig
+} from "foundry-oauth2";
+import type { PolicyEngine } from "foundry-policy";
+
+export interface FoundryIdentityPresetOptions {
+  databasePath: string;
+  encryptionKey: Buffer;
+  observability?: Partial<FoundryObservability>;
+  actions?: {
+    definitions?: ActionDefinition[];
+    policies?: PolicyEngine;
+    acl?: ActionAclPipelinePort;
+  };
+  data?: {
+    store?: DataStore;
+    runtime?: FoundryDataRuntime;
+    migrateOnRegister?: boolean;
+  };
+  security?: {
+    policies?: SecurityPolicyMap;
+    registry?: SecurityPolicyRegistry;
+    service?: SecurityService;
+    flowManager?: AuthFlowManager;
+    captchaProviders?: CaptchaProvider[];
+    challengeTtlMs?: number;
+  };
+  passkeys?: {
+    assertionVerifier?: PasskeyAssertionVerifier;
+  };
+  passwordPolicy?: PasswordPolicy | SimplePasswordPolicyOptions;
+  oauth2?: {
+    mountPath?: string;
+    providers?: OAuth2ProviderInput[];
+    google?: OAuthClientConfig;
+    discord?: OAuthClientConfig;
+    actionPolicies?: OAuth2ActionPolicyMap;
+  };
+}
+
+export interface FoundryIdentityPreset extends FoundryKernel {
+  authModule: AuthModule;
+  oauth2Module: OAuth2Module;
+}
+
+export async function createFoundryIdentityPreset(options: FoundryIdentityPresetOptions): Promise<FoundryIdentityPreset> {
+  const store = options.data?.store ?? new SQLiteDataStore({ path: options.databasePath });
+  const dataRuntime =
+    options.data?.runtime ??
+    new FoundryDataRuntime({
+      store,
+      migrateOnRegister: options.data?.migrateOnRegister
+    });
+  const kernel = createFoundryKernel({
+    observability: options.observability,
+    actions: {
+      definitions: options.actions?.definitions,
+      policies: options.actions?.policies,
+      acl: options.actions?.acl
+    },
+    data: { runtime: dataRuntime }
+  });
+
+  const authModule = createAuthModule({
+    encryptionKey: options.encryptionKey,
+    security: options.security,
+    passkeys: options.passkeys,
+    passwordPolicy: options.passwordPolicy
+  });
+  await kernel.register(authModule);
+
+  const oauth2Module = createOAuth2Module({
+    encryptionKey: options.encryptionKey,
+    mountPath: options.oauth2?.mountPath ?? "/oauth2",
+    providers: options.oauth2?.providers,
+    google: options.oauth2?.google,
+    discord: options.oauth2?.discord,
+    actionPolicies: options.oauth2?.actionPolicies
+  });
+  await kernel.register(oauth2Module);
+
+  kernel.runtime.mount(
+    "/events",
+    createEventRoutes({
+      events: authModule.repositories!.events as EventRepository,
+      guard: requireAuth(authModule.services!.auth)
+    })
+  );
+  kernel.app.use(errorMiddleware);
+
+  return {
+    ...kernel,
+    authModule,
+    oauth2Module,
+    close() {
+      void store.close?.();
+    }
+  };
+}

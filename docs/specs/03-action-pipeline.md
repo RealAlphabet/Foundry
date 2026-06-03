@@ -36,7 +36,7 @@ ActionHooks
 ActionAclMode
 ```
 
-`createFoundationCore(...)` expose maintenant :
+`createFoundryKernel(...)` expose :
 
 ```ts
 foundry.actions.run(...)
@@ -193,7 +193,7 @@ Resolution :
 5. si transaction = optional -> execution sans transaction
 ```
 
-`createFoundationCore(...)` branche un transaction manager SQLite global pour les actions Core.
+`createFoundryKernel(...)` branche un transaction manager SQLite global quand `databasePath` est fourni.
 
 Les modules qui possedent leur propre data store doivent declarer leur transaction manager par action.
 

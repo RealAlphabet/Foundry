@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
-import { DomainError, PasswordPolicyError } from "../../core/services/index.js";
+import { DomainError } from "../../core/services/index.js";
 
 export function errorMiddleware(
   error: unknown,
@@ -13,7 +13,7 @@ export function errorMiddleware(
       error: {
         code: error.code,
         message: error.message,
-        issues: error instanceof PasswordPolicyError ? error.issues : undefined
+        issues: getErrorIssues(error)
       }
     });
     return;
@@ -46,4 +46,10 @@ export function errorMiddleware(
       message: "Unexpected error"
     }
   });
+}
+
+function getErrorIssues(error: unknown): unknown {
+  return error && typeof error === "object" && "issues" in error
+    ? (error as { issues: unknown }).issues
+    : undefined;
 }

@@ -9,14 +9,6 @@ export function getRequestContext(req: Request): RequestContext {
   };
 }
 
-export function getBearerToken(req: Request): string | null {
-  const header = req.header("authorization");
-  if (!header?.startsWith("Bearer ")) {
-    return null;
-  }
-  return header.slice("Bearer ".length).trim();
-}
-
 export function getRouteParam(req: Request, name: string): string {
   const value = req.params[name];
   if (typeof value !== "string") {

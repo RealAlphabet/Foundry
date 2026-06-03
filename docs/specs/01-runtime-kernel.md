@@ -29,8 +29,8 @@ interface FoundryRuntime {
 Etat implementation :
 
 - `createFoundryKernel(...)` cree un runtime pur sans Auth/OAuth2 ;
-- `createFoundryIdentityPreset(...)` compose la couche identity historique ;
-- `createFoundationCore(...)` reste l'alias compatible du preset identity.
+- `createFoundryIdentityPreset(...)` vit dans `foundry-identity` et compose Auth + OAuth2 ;
+- `foundation-core` ne fournit plus de facade identity compatible.
 
 Exemple kernel pur :
 
@@ -42,9 +42,11 @@ const foundry = createFoundryKernel({
 await foundry.register(createStorageModule(...));
 ```
 
-Exemple identity compatible :
+Exemple identity :
 
 ```ts
+import { createFoundryIdentityPreset } from "foundry-identity";
+
 const foundry = createFoundryIdentityPreset({
   databasePath: "identity.sqlite",
   encryptionKey
@@ -157,9 +159,7 @@ Les modules peuvent definir des erreurs specialisees qui heritent de `DomainErro
 
 ## Migration depuis l'etat actuel
 
-L'actuel `createFoundationCore` est conserve comme facade compatible.
-
-La cible reste une composition explicite :
+La composition explicite devient :
 
 ```ts
 createFoundryKernel(...)
@@ -167,5 +167,3 @@ foundry.register(createDataModule(...))
 foundry.register(createAuthModule(...))
 foundry.register(createOAuth2Module(...))
 ```
-
-Une facade temporaire peut conserver l'API actuelle pour compatibilite.

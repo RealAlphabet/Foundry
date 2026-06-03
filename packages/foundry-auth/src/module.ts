@@ -1,53 +1,67 @@
 import type {
+  ActionTransactionManager,
   ActionDefinition,
+  EventRepository,
+  FoundryModule,
+  FoundryRuntime
+} from "foundation-core";
+import type {
   AuthFlowManager,
   CaptchaProvider,
-  EventBus,
-  FoundryModule,
-  FoundryRuntime,
-  PasskeyAssertionVerifier,
+  RateLimitStore,
   PasswordPolicy,
   SecurityPolicyMap,
   SimplePasswordPolicyOptions
-} from "foundation-core";
+} from "./security/index.js";
+import type {
+  BackupCodeRepository,
+  EventBus,
+  PasskeyAssertionVerifier,
+  PasskeyRepository,
+  PasswordCredentialRepository,
+  SessionRepository,
+  TotpSecretRepository,
+  UserRepository
+} from "./core/index.js";
+import {
+  AuthenticationService,
+  BackupCodeService,
+  PasskeyService,
+  PersistentEventBus,
+  SystemClock,
+  TotpService
+} from "./core/index.js";
+import {
+  BackupCodeChallengeVerifier,
+  PasskeyChallengeVerifier,
+  SecurityPolicyRegistry,
+  SecurityService,
+  SimplePasswordPolicy,
+  TotpChallengeVerifier
+} from "./security/index.js";
 import {
   AesGcmSecretCipher,
   Argon2PasswordHasher,
-  AuthenticationService,
-  BackupCodeChallengeVerifier,
-  BackupCodeService,
+  NodeTokenService,
+  OtplibTotpProvider
+} from "./infrastructure/crypto/index.js";
+import type { DataStore } from "foundry-data";
+import {
   createAuthRoutes,
   createSecurityRoutes,
   createSessionRoutes,
   createTotpRoutes,
-  NodeTokenService,
-  OtplibTotpProvider,
-  PasskeyChallengeVerifier,
-  PasskeyService,
-  PersistentEventBus,
-  SecurityPolicyRegistry,
-  SecurityService,
-  SimplePasswordPolicy,
-  SQLiteActionTransactionManager,
-  SQLiteAuthFlowManager,
-  SQLiteBackupCodeRepository,
-  SQLiteConnection,
-  SQLiteEventRepository,
-  SQLitePasswordCredentialRepository,
-  SQLitePasskeyRepository,
-  SQLiteRateLimitStore,
-  SQLiteSessionRepository,
-  SQLiteTotpSecretRepository,
-  SQLiteUserRepository,
-  SystemClock,
-  TotpChallengeVerifier,
-  TotpService,
-  type ApiDependencies
-} from "foundation-core";
+  type AuthApiDependencies
+} from "./api/routes.js";
 import { authDataEntities } from "./entities.js";
+import {
+  createDataAuthRepositories,
+  type DataAuthRepositories
+} from "./infrastructure/data/index.js";
 
 export interface AuthModuleOptions {
-  databasePath?: string;
+  data?: DataStore;
+  repositories?: Partial<DataAuthRepositories>;
   encryptionKey: Buffer;
   mount?: {
     auth?: string;
@@ -88,16 +102,16 @@ export interface AuthModuleServices {
 }
 
 export interface AuthModuleRepositories {
-  users: SQLiteUserRepository;
-  credentials: SQLitePasswordCredentialRepository;
-  sessions: SQLiteSessionRepository;
-  events: SQLiteEventRepository;
-  totpSecrets: SQLiteTotpSecretRepository;
-  authFlows: SQLiteAuthFlowManager;
-  rateLimits: SQLiteRateLimitStore;
-  backupCodes: SQLiteBackupCodeRepository;
-  passkeys: SQLitePasskeyRepository;
-  actionTransactions: SQLiteActionTransactionManager;
+  users: UserRepository;
+  credentials: PasswordCredentialRepository;
+  sessions: SessionRepository;
+  events: EventRepository;
+  totpSecrets: TotpSecretRepository;
+  authFlows: AuthFlowManager;
+  rateLimits: RateLimitStore;
+  backupCodes: BackupCodeRepository;
+  passkeys: PasskeyRepository;
+  actionTransactions: ActionTransactionManager;
 }
 
 const AUTH_ACTIONS: ActionDefinition[] = [
@@ -112,8 +126,6 @@ const AUTH_ACTIONS: ActionDefinition[] = [
 ];
 
 export function createAuthModule(options: AuthModuleOptions): AuthModule {
-  const connection = new SQLiteConnection({ path: options.databasePath ?? "foundry-auth.sqlite" });
-  const repositories = createAuthRepositories(connection);
   const module: AuthModule = {
     name: "foundry-auth",
     version: "0.1.0",
@@ -126,10 +138,11 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
     },
     actions: AUTH_ACTIONS,
     register(runtime: FoundryRuntime) {
+      const repositories = createAuthRepositories(options, runtime);
       const services = createAuthServices(options, repositories, runtime);
       module.services = services;
       module.repositories = repositories;
-      module.close = () => connection.close();
+      runtime.actions.setSecurity?.(services.security);
 
       runtime.services.auth = services.auth;
       runtime.services.totp = services.totp;
@@ -157,18 +170,15 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
   return module;
 }
 
-function createAuthRepositories(connection: SQLiteConnection): AuthModuleRepositories {
+function createAuthRepositories(options: AuthModuleOptions, runtime: FoundryRuntime): AuthModuleRepositories {
+  const store = options.data ?? runtime.data?.store;
+  if (!store) {
+    throw new Error("Foundry Auth requires a FoundryDataRuntime or an explicit DataStore");
+  }
+  const defaults = createDataAuthRepositories(store);
   return {
-    users: new SQLiteUserRepository(connection.db),
-    credentials: new SQLitePasswordCredentialRepository(connection.db),
-    sessions: new SQLiteSessionRepository(connection.db),
-    events: new SQLiteEventRepository(connection.db),
-    totpSecrets: new SQLiteTotpSecretRepository(connection.db),
-    authFlows: new SQLiteAuthFlowManager(connection.db),
-    rateLimits: new SQLiteRateLimitStore(connection.db),
-    backupCodes: new SQLiteBackupCodeRepository(connection.db),
-    passkeys: new SQLitePasskeyRepository(connection.db),
-    actionTransactions: new SQLiteActionTransactionManager(connection.db)
+    ...defaults,
+    ...options.repositories
   };
 }
 
@@ -236,18 +246,18 @@ function createAuthServices(
 function mountAuthRoutes(
   runtime: FoundryRuntime,
   services: AuthModuleServices,
-  events: SQLiteEventRepository,
+  events: EventRepository,
   mount: AuthModuleOptions["mount"] = {}
 ): void {
-  const deps: Pick<ApiDependencies, "auth" | "totp" | "backupCodes" | "passkeys" | "events"> = {
+  const deps: AuthApiDependencies = {
     auth: services.auth,
     totp: services.totp,
     backupCodes: services.backupCodes,
     passkeys: services.passkeys,
     events
   };
-  runtime.mount(mount.auth ?? "/auth", createAuthRoutes(deps as ApiDependencies));
-  runtime.mount(mount.sessions ?? "/sessions", createSessionRoutes(deps as ApiDependencies));
-  runtime.mount(mount.totp ?? "/totp", createTotpRoutes(deps as ApiDependencies));
-  runtime.mount(mount.security ?? "/security", createSecurityRoutes(deps as ApiDependencies));
+  runtime.mount(mount.auth ?? "/auth", createAuthRoutes(deps));
+  runtime.mount(mount.sessions ?? "/sessions", createSessionRoutes(deps));
+  runtime.mount(mount.totp ?? "/totp", createTotpRoutes(deps));
+  runtime.mount(mount.security ?? "/security", createSecurityRoutes(deps));
 }

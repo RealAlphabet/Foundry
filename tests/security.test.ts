@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import Database from "better-sqlite3";
-import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
-import { SQLiteAuthFlowManager } from "../src/infrastructure/sqlite/sqlite-auth-flow-manager.js";
-import { SQLiteRateLimitStore } from "../src/infrastructure/sqlite/sqlite-rate-limit-store.js";
 import {
   ActionPipeline,
-  ActionPipelineError,
+  ActionPipelineError
+} from "../src/index.js";
+import {
+  authDataEntities,
+  DataAuthFlowManager,
+  DataRateLimitStore,
   MemoryAuthFlowManager,
   PasskeyChallengeVerifier,
   PasskeyService,
   SimplePasswordPolicy,
-} from "../src/index.js";
-import { FlowConcurrencyCheck } from "../src/core/security/flow-concurrency.js";
-import { MemoryRateLimitStore } from "../src/infrastructure/security/memory-rate-limit-store.js";
+  FlowConcurrencyCheck,
+  MemoryRateLimitStore
+} from "../packages/foundry-auth/src/index.js";
+import { SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { AclResourceLoaderRegistry, AclRuleRegistry, defineAclResourceLoader, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 
@@ -121,7 +123,7 @@ test("action pipeline forwards target and request context to security checks", a
   await pipeline.run(
     "storage.object.download",
     {
-      userId: "user-1",
+      subject: { type: "user", id: "user-1" },
       target: { type: "storage.object", id: "object-1" },
       request: { method: "GET", path: "/storage/objects/object-1/download", route: "/objects/:id/download" }
     },
@@ -169,7 +171,7 @@ test("action pipeline evaluates generic policies before running the handler", as
 
   const result = await pipeline.run(
     "storage.object.delete",
-    { userId: "user-1", target: { type: "storage.object", id: "object-1" } },
+    { subject: { type: "user", id: "user-1" }, target: { type: "storage.object", id: "object-1" } },
     () => {
       events.push("handler");
       return "deleted";
@@ -249,7 +251,7 @@ test("action pipeline loads ACL resources and blocks before running the handler"
 
   const result = await pipeline.run(
     "storage.object.delete",
-    { userId: "user-1", target: { type: "storage.object", id: "object-1" } },
+    { subject: { type: "user", id: "user-1" }, target: { type: "storage.object", id: "object-1" } },
     () => {
       events.push("handler");
       return "deleted";
@@ -269,7 +271,7 @@ test("action pipeline fails required ACL without an ACL engine", async () => {
   pipeline.register({ name: "storage.object.delete", acl: "required" });
 
   await assert.rejects(
-    () => pipeline.run("storage.object.delete", { userId: "user-1", target: { type: "storage.object", id: "object-1" } }, () => "deleted"),
+    () => pipeline.run("storage.object.delete", { subject: { type: "user", id: "user-1" }, target: { type: "storage.object", id: "object-1" } }, () => "deleted"),
     (error) =>
       error instanceof ActionPipelineError &&
       error.code === "action_acl_engine_required"
@@ -443,9 +445,10 @@ test("flow concurrency can cancel oldest active flows", async () => {
   assert.equal((await flowManager.listActive("auth.login.password", "login:ada")).length, 1);
 });
 
-test("sqlite auth flow manager persists and consumes flows", async () => {
-  const connection = new SQLiteConnection({ path: ":memory:" });
-  const manager = new SQLiteAuthFlowManager(connection.db);
+test("data auth flow manager persists and consumes flows", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate({ entities: authDataEntities });
+  const manager = new DataAuthFlowManager(data);
   const flow = await manager.create({
     action: "auth.login.password",
     subjectKey: "login:ada",
@@ -466,13 +469,13 @@ test("sqlite auth flow manager persists and consumes flows", async () => {
   assert.equal((await manager.get(flow.id))?.status, "completed");
   assert.equal((await manager.consume(flow.id))?.status, "consumed");
   assert.equal(await manager.get(flow.id), null);
-  connection.close();
+  await data.close();
 });
 
-test("sqlite rate limit store evaluates shared buckets", async () => {
-  const db = new Database(":memory:");
-  db.exec("CREATE TABLE rate_limit_buckets (key TEXT PRIMARY KEY, tokens REAL NOT NULL, updated_at_ms INTEGER NOT NULL)");
-  const store = new SQLiteRateLimitStore(db);
+test("data rate limit store evaluates shared buckets", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate({ entities: authDataEntities });
+  const store = new DataRateLimitStore(data);
   const now = new Date("2026-06-01T00:00:00.000Z");
 
   assert.equal((await store.consumeMany({
@@ -492,7 +495,7 @@ test("sqlite rate limit store evaluates shared buckets", async () => {
   });
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.blockedKey, "flow");
-  db.close();
+  await data.close();
 });
 
 test("passkey challenge verifier uses server flow challenge and matching user", async () => {

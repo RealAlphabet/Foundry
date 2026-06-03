@@ -6,6 +6,7 @@
   "types": "dist/packages/foundry-business/src/index.d.ts",
   "private": true,
   "dependencies": {
+    "foundry-auth": "file:../foundry-auth",
     "foundry-data": "file:../foundry-data",
     "foundry-policy": "file:../foundry-policy",
     "foundation-core": "file:../.."

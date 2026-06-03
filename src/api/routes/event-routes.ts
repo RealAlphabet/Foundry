@@ -1,14 +1,18 @@
-import { Router } from "express";
-import { EventController } from "../controllers/index.js";
-import { requireAuth } from "../middlewares/index.js";
-import type { ApiDependencies } from "./types.js";
+import { Router, type RequestHandler } from "express";
+import { EventController } from "../controllers/event-controller.js";
+import type { EventRepository } from "../../core/repositories/index.js";
 
-export function createEventRoutes(deps: ApiDependencies): Router {
+export interface EventRoutesOptions {
+  events: EventRepository;
+  guard?: RequestHandler;
+}
+
+export function createEventRoutes(options: EventRoutesOptions): Router {
   const router = Router();
-  const controller = new EventController(deps.events);
-  const authenticated = requireAuth(deps.auth);
+  const controller = new EventController(options.events);
+  const handlers = options.guard ? [options.guard, controller.list] : [controller.list];
 
-  router.get("/", authenticated, controller.list);
+  router.get("/", ...handlers);
 
   return router;
 }

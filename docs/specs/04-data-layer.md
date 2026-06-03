@@ -133,14 +133,14 @@ Ordre :
 7. appeler module.register(runtime)
 ```
 
-`createFoundationCore(...)` cree un `FoundryDataRuntime` par defaut sur la connexion SQLite Core.
+`createFoundryKernel(...)` cree un `FoundryDataRuntime` si `databasePath` ou `data.store` est fourni.
 
 Le developpeur peut fournir son propre store :
 
 ```ts
 import { FoundryDataRuntime, SQLiteDataStore } from "foundry-data";
 
-const foundry = createFoundationCore({
+const foundry = createFoundryKernel({
   databasePath: "core.sqlite",
   encryptionKey,
   data: {

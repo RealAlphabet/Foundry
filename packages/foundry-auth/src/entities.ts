@@ -78,7 +78,8 @@ export const authBackupCodeEntity = defineEntity("auth.backup_code", {
     userId: field.text().indexed(),
     codeHash: field.text().unique(),
     createdAt: field.datetime(),
-    usedAt: field.datetime().nullable()
+    usedAt: field.datetime().nullable(),
+    revokedAt: field.datetime().nullable()
   },
   indexes: [["userId"], ["codeHash"]]
 });
@@ -89,9 +90,12 @@ export const authFlowEntity = defineEntity("auth.flow", {
     id: field.id(),
     action: field.text().indexed(),
     subjectKey: field.text().indexed(),
-    status: field.enumOf(["pending", "completed", "blocked", "cancelled", "expired"]).indexed(),
+    status: field.enumOf(["pending", "completed", "consumed", "cancelled", "expired"]).indexed(),
     challenges: field.json<string[]>(),
     completedChallenges: field.json<string[]>(),
+    attempts: field.integer(),
+    maxAttempts: field.integer(),
+    contextJson: field.json<Record<string, JsonValue>>(),
     metadata: field.json<Record<string, JsonValue>>().nullable(),
     createdAt: field.datetime(),
     expiresAt: field.datetime().indexed(),
@@ -106,10 +110,21 @@ export const authRateLimitEntity = defineEntity("auth.rate_limit", {
     id: field.id(),
     bucketKey: field.text().unique(),
     tokens: field.integer(),
-    refillAt: field.datetime().indexed(),
-    updatedAt: field.datetime()
+    updatedAtMs: field.integer()
   },
-  indexes: [["bucketKey"], ["refillAt"]]
+  indexes: [["bucketKey"]]
+});
+
+export const authEventEntity = defineEntity("auth.event", {
+  collection: "events",
+  fields: {
+    id: field.id(),
+    actorId: field.text().nullable(),
+    type: field.text().indexed(),
+    payloadJson: field.json<JsonValue>(),
+    createdAt: field.datetime()
+  },
+  indexes: [["actorId"], ["type"], ["createdAt"]]
 });
 
 export const authDataEntities = [
@@ -120,5 +135,6 @@ export const authDataEntities = [
   authPasskeyEntity,
   authBackupCodeEntity,
   authFlowEntity,
-  authRateLimitEntity
+  authRateLimitEntity,
+  authEventEntity
 ] as const;
