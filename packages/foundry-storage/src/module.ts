@@ -8,6 +8,7 @@ import type {
   FoundryObservability,
   FoundryRuntime
 } from "foundation-core";
+import type { PolicySet } from "foundry-policy";
 import type { RequestHandler } from "express";
 import { createStorageAdminRoutes, createStorageRoutes } from "./api/storage-routes.js";
 import type { StorageProvider } from "./core/provider.js";
@@ -18,6 +19,7 @@ import { LocalStorageProvider, type LocalStorageProviderOptions } from "./infras
 import { SQLiteStoragePersistence, type SQLiteStorageOptions } from "./infrastructure/sqlite/index.js";
 
 export interface StorageActionOptions {
+  policies?: PolicySet;
   checks?: ActionCheck[];
   hooks?: ActionHooks;
 }
@@ -190,6 +192,7 @@ function registerStorageActions(
       name,
       transaction: "required",
       transactionManager: repositories.transactions,
+      policies: overrides[name]?.policies,
       checks: overrides[name]?.checks,
       hooks: overrides[name]?.hooks
     });
@@ -198,6 +201,7 @@ function registerStorageActions(
     runtime.actions.register({
       name,
       transaction: "none",
+      policies: overrides[name]?.policies,
       checks: overrides[name]?.checks,
       hooks: overrides[name]?.hooks
     });

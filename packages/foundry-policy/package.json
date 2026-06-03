@@ -1,0 +1,8 @@
+{
+  "name": "foundry-policy",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-policy/src/index.js",
+  "types": "dist/packages/foundry-policy/src/index.d.ts",
+  "private": true
+}

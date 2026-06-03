@@ -1,4 +1,5 @@
 import type { FoundryObservability } from "../observability.js";
+import type { PolicyEngine, PolicySet } from "foundry-policy";
 import type {
   BlockedResult,
   ChallengeRequiredResult,
@@ -95,6 +96,7 @@ export interface ActionDefinition {
   name: ActionName;
   transaction?: ActionTransactionMode;
   transactionManager?: ActionTransactionManager;
+  policies?: PolicySet;
   checks?: ActionCheck[];
   hooks?: ActionHooks;
   security?: boolean;
@@ -104,6 +106,7 @@ export interface ActionDefinition {
 export interface ActionRunOptions {
   transaction?: ActionTransactionMode;
   transactionManager?: ActionTransactionManager;
+  policies?: PolicySet;
   checks?: ActionCheck[];
   hooks?: ActionHooks;
   security?: boolean;
@@ -113,6 +116,7 @@ export interface ActionRunOptions {
 export interface ActionPipelineOptions {
   observability?: FoundryObservability;
   security?: ActionSecurityPort;
+  policies?: PolicyEngine;
   transactionManager?: ActionTransactionManager;
   definitions?: ActionDefinition[];
   hooks?: ActionHooks;

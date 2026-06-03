@@ -21,6 +21,9 @@
       "foundry-data": [
         "packages/foundry-data/src/index.ts"
       ],
+      "foundry-policy": [
+        "packages/foundry-policy/src/index.ts"
+      ],
       "foundry-business": [
         "packages/foundry-business/src/index.ts"
       ],

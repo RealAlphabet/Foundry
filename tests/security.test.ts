@@ -14,6 +14,7 @@ import {
 } from "../src/index.js";
 import { FlowConcurrencyCheck } from "../src/core/security/flow-concurrency.js";
 import { MemoryRateLimitStore } from "../src/infrastructure/security/memory-rate-limit-store.js";
+import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 
 test("action pipeline returns challenges without running the handler", async () => {
   const events: string[] = [];
@@ -131,6 +132,55 @@ test("action pipeline forwards target and request context to security checks", a
     method: "GET",
     path: "/storage/objects/object-1/download",
     route: "/objects/:id/download"
+  });
+});
+
+test("action pipeline evaluates generic policies before running the handler", async () => {
+  const events: string[] = [];
+  const policies = new PolicyRegistry([
+    definePolicy<{ blockedTargetId: string }>("target.not-blocked", {
+      validateConfig(config) {
+        if (!config || typeof config !== "object" || typeof (config as { blockedTargetId?: unknown }).blockedTargetId !== "string") {
+          throw new Error("blockedTargetId is required");
+        }
+        return config as { blockedTargetId: string };
+      },
+      evaluate(ctx, config) {
+        events.push(`policy:${ctx.target?.id ?? "none"}`);
+        if (ctx.target?.id === config.blockedTargetId) {
+          return {
+            effect: "deny",
+            reason: "target_blocked",
+            publicMessage: "Target is blocked"
+          };
+        }
+        return { effect: "allow" };
+      }
+    })
+  ]);
+  const pipeline = new ActionPipeline({ policies });
+  pipeline.register({
+    name: "storage.object.delete",
+    policies: {
+      refs: [{ name: "target.not-blocked", config: { blockedTargetId: "object-1" } }]
+    }
+  });
+
+  const result = await pipeline.run(
+    "storage.object.delete",
+    { userId: "user-1", target: { type: "storage.object", id: "object-1" } },
+    () => {
+      events.push("handler");
+      return "deleted";
+    }
+  );
+
+  assert.deepEqual(events, ["policy:object-1"]);
+  assert.deepEqual(result, {
+    status: "blocked",
+    reason: "target_blocked",
+    message: "Target is blocked",
+    retryAfterSeconds: undefined
   });
 });
 

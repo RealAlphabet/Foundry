@@ -55,15 +55,17 @@ Une route, un worker et un appel serveur doivent avoir le meme point d'autorisat
 
 ## 4. Separer Policy Simple Et ACL ABAC
 
-Statut: cadrage a faire
+Statut: demarre
 
 Priorites:
 
-1. Definir `foundry-policy` comme moteur global de policies simples.
-2. Definir `foundry-acl` comme moteur ABAC separe.
-3. Ne pas mettre de moteur ACL dans Storage.
-4. Ne pas laisser Business garder son propre moteur de policies a terme.
-5. Garder `SecurityPolicyRegistry` comme compatibilite transitoire pour rate limit, captcha et challenges.
+1. Fait: definir `foundry-policy` comme moteur global de policies simples.
+2. Fait: brancher `foundry-policy` comme etape officielle de l'ActionPipeline.
+3. Fait: permettre a Storage de declarer un `PolicySet` par action.
+4. Definir `foundry-acl` comme moteur ABAC separe.
+5. Ne pas mettre de moteur ACL dans Storage.
+6. Ne pas laisser Business garder son propre moteur de policies a terme.
+7. Garder `SecurityPolicyRegistry` comme compatibilite transitoire pour rate limit, captcha et challenges.
 
 Pourquoi:
 
@@ -125,3 +127,5 @@ Storage doit rester reutilisable. Les invariants protegent l'integrite du module
 4. Ajouter les premiers types declaratifs au contrat module sans refactor massif.
 5. Cadrer `foundry-policy` et `foundry-acl` en packages separes avant implementation lourde.
 6. Migrer progressivement Storage/Business vers le contrat module declaratif.
+7. Migrer les policies Business vers `foundry-policy`.
+8. Creer le squelette `foundry-acl` separe.

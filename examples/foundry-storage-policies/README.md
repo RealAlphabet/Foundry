@@ -11,16 +11,53 @@ Cet exemple montre comment proteger Storage avec les mecanismes disponibles aujo
 ```ts
 import { randomBytes } from "node:crypto";
 import { createFoundationCore, MemoryRateLimitStore, RateLimitCheck } from "foundation-core";
+import { definePolicy, PolicyRegistry } from "foundry-policy";
 import { createStorageModule, SQLiteStoragePersistence } from "foundry-storage";
 
 const storageRepositories = new SQLiteStoragePersistence({
   path: "foundry-storage.sqlite"
 });
 const rateLimitStore = new MemoryRateLimitStore();
+const policies = new PolicyRegistry([
+  definePolicy<{ maxSizeBytes: number }>("storage.upload.max-size", {
+    validateConfig(config) {
+      if (!config || typeof config !== "object" || typeof (config as { maxSizeBytes?: unknown }).maxSizeBytes !== "number") {
+        throw new Error("maxSizeBytes is required");
+      }
+      return config as { maxSizeBytes: number };
+    },
+    evaluate(ctx, config) {
+      const size = ctx.metadata.size;
+      if (typeof size === "number" && size > config.maxSizeBytes) {
+        return {
+          effect: "deny",
+          reason: "storage_upload_too_large",
+          publicMessage: "Upload exceeds the configured application limit"
+        };
+      }
+      return { effect: "allow" };
+    }
+  }),
+  definePolicy("storage.upload.reserved-bucket", {
+    evaluate(ctx) {
+      if (ctx.metadata.bucketKey === "system" && ctx.userId !== "admin-user-id") {
+        return {
+          effect: "deny",
+          reason: "storage_bucket_reserved",
+          publicMessage: "This bucket is reserved"
+        };
+      }
+      return { effect: "allow" };
+    }
+  })
+]);
 
 const foundry = createFoundationCore({
   databasePath: "foundry.sqlite",
   encryptionKey: randomBytes(32),
+  actions: {
+    policies
+  },
   security: {
     policies: {
       "storage.object.create_upload": [
@@ -40,35 +77,12 @@ foundry.register(
     repositories: storageRepositories,
     actions: {
       "storage.object.create_upload": {
-        checks: [
-          {
-            name: "storage.upload.max-size",
-            evaluate(ctx) {
-              const size = ctx.metadata.size;
-              if (typeof size === "number" && size > 10 * 1024 * 1024) {
-                return {
-                  effect: "deny",
-                  reason: "storage_upload_too_large",
-                  message: "Upload exceeds the configured application limit"
-                };
-              }
-              return { effect: "allow" };
-            }
-          },
-          {
-            name: "storage.upload.reserved-bucket",
-            evaluate(ctx) {
-              if (ctx.metadata.bucketKey === "system" && ctx.userId !== "admin-user-id") {
-                return {
-                  effect: "deny",
-                  reason: "storage_bucket_reserved",
-                  message: "This bucket is reserved"
-                };
-              }
-              return { effect: "allow" };
-            }
-          }
-        ]
+        policies: {
+          refs: [
+            { name: "storage.upload.max-size", config: { maxSizeBytes: 10 * 1024 * 1024 } },
+            { name: "storage.upload.reserved-bucket" }
+          ]
+        }
       }
     }
   })
@@ -92,7 +106,7 @@ Les regles produit doivent rester configurables :
 - retention policy ;
 - restrictions par MIME type ou taille selon le plan.
 
-Pour ces regles, utiliser temporairement `ActionCheck`.
+Pour ces regles, utiliser `foundry-policy`.
 
 Quand `foundry-acl` existera, les checks riches devront prendre la forme :
 

@@ -1,4 +1,5 @@
 import { createNoopObservability, type FoundryObservability } from "../observability.js";
+import type { PolicyContext, PolicyEngine, PolicyEvaluationResult, PolicySet } from "foundry-policy";
 import type {
   ActionCheck,
   ActionContext,
@@ -14,6 +15,7 @@ import type {
   ActionTransactionMode,
   NormalizedActionContext
 } from "./action-types.js";
+import type { SecurityChallenge } from "../security/security-types.js";
 
 export class ActionPipelineError extends Error {
   constructor(
@@ -29,12 +31,14 @@ export class ActionPipeline implements ActionRunner {
   private readonly definitions = new Map<string, ActionDefinition>();
   private readonly observability: FoundryObservability;
   private readonly security?: ActionSecurityPort;
+  private readonly policies?: PolicyEngine;
   private readonly transactionManager?: ActionTransactionManager;
   private readonly globalHooks?: ActionHooks;
 
   constructor(options: ActionPipelineOptions = {}) {
     this.observability = options.observability ?? createNoopObservability();
     this.security = options.security;
+    this.policies = options.policies;
     this.transactionManager = options.transactionManager;
     this.globalHooks = options.hooks;
     for (const definition of options.definitions ?? []) {
@@ -62,6 +66,7 @@ export class ActionPipeline implements ActionRunner {
     const transactionManager =
       options.transactionManager ?? definition?.transactionManager ?? this.transactionManager;
     const useSecurity = options.security ?? definition?.security ?? true;
+    const policySet = mergePolicySets(definition?.policies, options.policies);
     const checks = [...(definition?.checks ?? []), ...(options.checks ?? [])];
     const consumeFlowOnSuccess = options.consumeFlowOnSuccess ?? definition?.consumeFlowOnSuccess ?? false;
     const span = this.observability.tracer.startSpan("foundry.action.run", {
@@ -77,6 +82,13 @@ export class ActionPipeline implements ActionRunner {
         await this.recordInterruption(hooks, normalized, securityInterruption, started);
         span.end();
         return securityInterruption;
+      }
+
+      const policyInterruption = await this.evaluatePolicies(policySet, normalized);
+      if (policyInterruption) {
+        await this.recordInterruption(hooks, normalized, policyInterruption, started);
+        span.end();
+        return policyInterruption;
       }
 
       const checkInterruption = await this.evaluateChecks(checks, normalized);
@@ -137,6 +149,15 @@ export class ActionPipeline implements ActionRunner {
       request: context.request,
       metadata: context.metadata
     });
+  }
+
+  private async evaluatePolicies(
+    set: PolicySet | undefined,
+    context: NormalizedActionContext
+  ): Promise<ActionInterruption | null> {
+    if (!this.policies || !set?.refs.length) return null;
+    const result = await this.policies.evaluate(set, toPolicyContext(context));
+    return policyResultToInterruption(result);
   }
 
   private async evaluateChecks(
@@ -204,6 +225,53 @@ export class ActionPipeline implements ActionRunner {
     this.observability.metrics.increment("foundry.action.run", 1, tags);
     this.observability.metrics.observe("foundry.action.duration_ms", Date.now() - started, tags);
   }
+}
+
+function toPolicyContext(context: NormalizedActionContext): PolicyContext {
+  return {
+    action: context.action,
+    subject: context.userId ? { type: "user", id: context.userId } : undefined,
+    actor: context.actorId ? { type: "user", id: context.actorId } : undefined,
+    subjectKey: context.subjectKey,
+    actorId: context.actorId,
+    userId: context.userId,
+    target: context.target,
+    request: context.request,
+    now: context.startedAt,
+    metadata: context.metadata
+  };
+}
+
+function policyResultToInterruption(result: PolicyEvaluationResult): ActionInterruption | null {
+  if ("allowed" in result && result.allowed) {
+    return null;
+  }
+  if ("challenge" in result) {
+    return {
+      status: "challenge_required",
+      flowId: result.flowId,
+      challenges: [result.challengeDefinition as SecurityChallenge],
+      expiresAt: result.expiresAt
+    };
+  }
+  return {
+    status: "blocked",
+    reason: result.reason,
+    message: result.publicMessage ?? result.message,
+    retryAfterSeconds: result.retryAfterSeconds
+  };
+}
+
+function mergePolicySets(
+  first: PolicySet | undefined,
+  second: PolicySet | undefined
+): PolicySet | undefined {
+  if (!first?.refs.length) return second;
+  if (!second?.refs.length) return first;
+  return {
+    mode: "all",
+    refs: [...first.refs, ...second.refs]
+  };
 }
 
 function normalizeContext(action: ActionName, context: ActionContext): NormalizedActionContext {
