@@ -1,3 +1,5 @@
+import type { PolicyRef, PolicyRefMode, PolicySet, PolicySetMode } from "foundry-policy";
+
 export type BusinessId = string;
 export type ISODateString = string;
 
@@ -93,19 +95,10 @@ export type Grant =
   | { type: "entitlement"; key: string; expiresAt?: ISODateString; durationDays?: number }
   | { type: "duration"; durationDays: number };
 
-export type BusinessPolicySetMode = "all" | "any";
-export type BusinessPolicyRefMode = "required" | "advisory";
-
-export interface BusinessPolicyRef<TConfig = unknown> {
-  name: string;
-  config?: TConfig;
-  mode?: BusinessPolicyRefMode;
-}
-
-export interface BusinessPolicySet {
-  mode?: BusinessPolicySetMode;
-  refs: BusinessPolicyRef[];
-}
+export type BusinessPolicySetMode = PolicySetMode;
+export type BusinessPolicyRefMode = PolicyRefMode;
+export type BusinessPolicyRef<TConfig = unknown> = PolicyRef<TConfig>;
+export type BusinessPolicySet = PolicySet;
 
 export type AcquisitionRequirement =
   | { type: "wallet.currency"; currencyId: BusinessId; amount: string }

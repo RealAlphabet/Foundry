@@ -1,4 +1,5 @@
 import {
+  definePolicy,
   PolicyRegistry,
   type PolicyDecision,
   type PolicyEvaluationResult,
@@ -73,7 +74,17 @@ export function defineBusinessPolicy<TConfig = unknown>(
   name: string,
   definition: Omit<BusinessPolicyDefinition<TConfig>, "name">
 ): BusinessPolicyDefinition<TConfig> {
-  return { name, ...definition };
+  const declared = definePolicy<TConfig, BusinessPolicyRuntimeContext>(name, {
+    validateConfig: definition.validateConfig,
+    async evaluate(ctx, config) {
+      return toGenericPolicyDecision(await definition.evaluate(ctx, config));
+    }
+  });
+  return {
+    name: declared.name,
+    validateConfig: definition.validateConfig,
+    evaluate: definition.evaluate
+  };
 }
 
 export class BusinessPolicyRegistry {

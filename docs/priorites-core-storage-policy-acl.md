@@ -130,5 +130,5 @@ Storage doit rester reutilisable. Les invariants protegent l'integrite du module
 6. Migrer progressivement Storage/Business vers le contrat module declaratif.
 7. Fait: migrer le registry Business vers `foundry-policy`.
 8. Fait: creer le squelette `foundry-acl` separe.
-9. A faire: migrer les types BusinessPolicyRef/BusinessPolicySet vers des aliases directs de `foundry-policy`.
+9. Fait: migrer les types BusinessPolicyRef/BusinessPolicySet vers des aliases directs de `foundry-policy`.
 10. A faire: specifier le chargement de ressources ACL avant branchement dans l'ActionPipeline.
