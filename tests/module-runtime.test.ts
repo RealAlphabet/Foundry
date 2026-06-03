@@ -13,6 +13,7 @@ import {
   FoundryModuleRegistryError,
   type FoundryRuntime
 } from "../src/index.js";
+import { OutboxDispatchWorker } from "../src/outbox-worker.js";
 
 function testRuntime(options: {
   policies?: PolicyRegistry;
@@ -176,6 +177,40 @@ test("foundry kernel exposes global outbox dispatcher health and diagnostics", a
     "outbox.pending": { status: "ok", details: { pending: 0 } }
   });
   await kernel.dispose();
+});
+
+test("outbox dispatch worker emits optional observability metrics", async () => {
+  const points: Array<{ name: string; tags?: Record<string, unknown> }> = [];
+  let calls = 0;
+  const worker = new OutboxDispatchWorker(
+    {
+      async dispatchPending() {
+        calls++;
+        return 2;
+      }
+    },
+    1,
+    10,
+    {
+      metrics: {
+        increment(name, _value, tags) {
+          points.push({ name, tags });
+        },
+        observe(name, _value, tags) {
+          points.push({ name, tags });
+        }
+      }
+    }
+  );
+
+  worker.start();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  worker.stop();
+
+  assert.ok(calls > 0);
+  assert.ok(points.some((point) => point.name === "foundry.outbox.worker.tick"));
+  assert.ok(points.some((point) => point.name === "foundry.outbox.worker.duration_ms"));
+  assert.ok(points.some((point) => point.name === "foundry.outbox.worker.dispatched"));
 });
 
 class MemoryOutboxRepository implements OutboxRepository {

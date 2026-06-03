@@ -16,7 +16,9 @@ Extraire l'auth hors du kernel.
 - les services auth ;
 - les routes auth optionnelles.
 
-Le package depend temporairement de `foundation-core` pour reutiliser les types, services et adapters existants. C'est une etape de transition : les nouvelles integrations doivent passer par `createAuthModule`, mais les imports historiques depuis Core restent disponibles.
+Le package depend de `foundation-core` uniquement pour les contrats runtime transversaux : module, action pipeline, erreurs HTTP communes et integration Express actuelle.
+
+Les primitives Auth vivent dans `foundry-auth`.
 
 ## Responsabilites
 
@@ -182,18 +184,10 @@ OAuth2 reste un module separe.
 
 Auth decide de creer une session apres validation des policies OAuth2 login.
 
-## Migration depuis l'etat actuel
-
-Les sources bas niveau Auth vivent dans `foundry-auth`.
-
-Cible :
-
-- data declarations auth ;
-- actions auth avec handlers specialises par operation sensible ;
-- routes auth qui passent systematiquement par l'action pipeline ;
-- SDK auth separe.
-
-## Limites temporaires
+## Etat stable
 
 - OAuth2 n'est pas inclus dans `foundry-auth`.
 - Le point d'entree recommande est le module.
+- Les data declarations auth sont fournies par le module.
+- Les routes auth passent par l'action pipeline quand elles executent une action sensible.
+- Les providers d'authentification built-in restent remplacables via `AuthMethodProvider`.

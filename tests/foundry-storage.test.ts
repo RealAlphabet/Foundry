@@ -5,11 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ActionPipeline,
-  ConflictError
+  ConflictError,
+  createFoundryKernel
 } from "../src/index.js";
+import { SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { AclRuleRegistry } from "../packages/foundry-acl/src/index.js";
 import {
   createStorageAclResourceLoaders,
+  createStorageModule,
   createStandardStorageAclRules,
   createStorageServices,
   LocalStorageProvider,
@@ -182,6 +185,51 @@ test("storage service transaction rolls back duplicate bucket creation", async (
     assert.equal((await services.buckets.list()).length, 1);
   } finally {
     persistence.close();
+  }
+});
+
+test("storage module instruments provider operations", async () => {
+  const points: Array<{ name: string; tags?: Record<string, unknown> }> = [];
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  const provider = new FakeStorageProvider();
+  const kernel = createFoundryKernel({
+    data: { store: data },
+    observability: {
+      metrics: {
+        increment(name, _value, tags) {
+          points.push({ name, tags });
+        },
+        observe(name, _value, tags) {
+          points.push({ name, tags });
+        },
+        gauge() {}
+      }
+    }
+  });
+  const storage = createStorageModule({
+    provider,
+    repositories: new SQLiteStoragePersistence({ path: ":memory:" }),
+    routes: { enabled: false }
+  });
+  try {
+    await kernel.register(storage);
+    await storage.services!.buckets.create({ key: "metrics" });
+    const upload = await storage.services!.objects.createUpload(user(), {
+      bucketKey: "metrics",
+      objectKey: "file.txt",
+      size: 12
+    });
+    await storage.services!.objects.completeUpload(user(), {
+      uploadSessionId: upload.session.id,
+      size: 12
+    });
+
+    assert.ok(points.some((point) => point.name === "foundry.storage.provider.operation"));
+    assert.ok(points.some((point) => point.tags?.provider === "fake" && point.tags.method === "createUpload"));
+    assert.ok(points.some((point) => point.tags?.provider === "fake" && point.tags.method === "completeUpload"));
+  } finally {
+    await kernel.dispose();
+    storage.repositories?.transactions.close?.();
   }
 });
 

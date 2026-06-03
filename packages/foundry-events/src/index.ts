@@ -9,12 +9,16 @@ export interface EventEnvelope<TPayload = unknown> {
   payload: TPayload;
   actor?: EventActor;
   occurredAt: string;
+  correlationId?: string;
+  traceId?: string;
   metadata?: Record<string, unknown>;
 }
 
 export interface EventEmitOptions {
   actor?: EventActor;
   actorId?: string;
+  correlationId?: string;
+  traceId?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -27,6 +31,9 @@ export interface OutboxMessage<TPayload = Record<string, unknown>> {
   type: string;
   payload: TPayload;
   actor?: EventActor;
+  correlationId?: string;
+  traceId?: string;
+  metadata?: Record<string, unknown>;
   createdAt: string;
   dispatchedAt?: string;
 }
@@ -185,7 +192,12 @@ export function createOutboxDispatcher<TMessage extends OutboxMessage>(
           const mapped = options.map?.(message) ?? {
             type: message.type,
             payload: message.payload,
-            options: { actor: message.actor }
+            options: {
+              actor: message.actor,
+              correlationId: message.correlationId,
+              traceId: message.traceId,
+              metadata: message.metadata
+            }
           };
           await eventBus.emit(mapped.type, mapped.payload, mapped.options);
           await repository.markDispatched(message.id, (options.now?.() ?? new Date()).toISOString());

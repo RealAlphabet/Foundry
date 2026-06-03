@@ -64,7 +64,7 @@ test("SQLiteDataStore: raw sqlite migration adapter receives the scoped executio
 });
 
 const dryRunEntity = defineEntity("sqlite.dry_run", {
-  collection: "sqlite_dry_run_records",
+  collection: "foundry_dry_run_records",
   fields: {
     id: field.id(),
     name: field.text()
@@ -121,6 +121,36 @@ test("SQLiteDataStore: migration lock prevents concurrent migration runners", as
       .run(new Date().toISOString());
 
     await assert.rejects(() => store.migrate([dryRunEntity]), DataMigrationError);
+  } finally {
+    store.close();
+  }
+});
+
+test("SQLiteDataStore: repository operations can emit optional observability metrics", async () => {
+  const points: Array<{ name: string; value: number; tags?: Record<string, unknown> }> = [];
+  const store = new SQLiteDataStore({
+    path: ":memory:",
+    observability: {
+      metrics: {
+        increment(name, value = 1, tags) {
+          points.push({ name, value, tags });
+        },
+        observe(name, value, tags) {
+          points.push({ name, value, tags });
+        }
+      }
+    }
+  });
+  try {
+    await store.migrate([dryRunEntity]);
+    const repo = store.repo(dryRunEntity);
+    const created = await repo.create({ name: "observed" });
+    await repo.findById(created.id);
+    await repo.count();
+
+    assert.ok(points.some((point) => point.name === "foundry.data.repository.operation"));
+    assert.ok(points.some((point) => point.name === "foundry.data.repository.duration_ms"));
+    assert.ok(points.some((point) => point.tags?.entity === dryRunEntity.name && point.tags.operation === "create"));
   } finally {
     store.close();
   }

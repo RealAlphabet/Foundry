@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
 import type {
   AuthResult,
   EntityId,
@@ -9,7 +8,6 @@ import type { SubjectReference } from "foundry-governance";
 import { UnauthorizedError } from "foundry-auth";
 import type { OAuthAuthorizationFlowRepository, OAuthConnectionRepository } from "./repositories.js";
 import type {
-  OAuthAuthorizationKind,
   OAuthConnection,
   OAuthTokenSet,
   OAuthUserInfo
@@ -25,6 +23,19 @@ import type {
 } from "./oauth-policies.js";
 import { OAuthConnectionService } from "./oauth-connection-service.js";
 import { sameSubject } from "./subjects.js";
+import {
+  OAuthAuthorizationFlowService,
+  type OAuthFlowObservability,
+  type CompleteOAuthFlowInput,
+  type StartOAuthAuthorizationInput,
+  type StartOAuthAuthorizationResult
+} from "./oauth-authorization-flow-service.js";
+
+export type {
+  CompleteOAuthFlowInput,
+  StartOAuthAuthorizationInput,
+  StartOAuthAuthorizationResult
+} from "./oauth-authorization-flow-service.js";
 
 export interface CompleteOAuthInput {
   subject: SubjectReference;
@@ -32,31 +43,6 @@ export interface CompleteOAuthInput {
   code: string;
   redirectUri: string;
   codeVerifier?: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface StartOAuthAuthorizationInput {
-  providerKey: string;
-  kind: OAuthAuthorizationKind;
-  redirectUri: string;
-  scopes?: string[];
-  actorId?: EntityId;
-  subjectKey: string;
-}
-
-export interface StartOAuthAuthorizationResult {
-  authorizationUrl: string;
-  state: string;
-  expiresAt: string;
-}
-
-export interface CompleteOAuthFlowInput {
-  providerKey: string;
-  state: string;
-  code: string;
-  redirectUri: string;
-  actorId?: EntityId;
-  context?: CompleteOAuthLoginInput["context"];
   metadata?: Record<string, unknown>;
 }
 
@@ -81,70 +67,38 @@ export interface OAuthServicePolicies {
 export interface OAuthServiceOptions {
   authorizationFlowTtlMs?: number;
   allowedRedirectUris?: readonly string[];
+  observability?: OAuthFlowObservability;
 }
 
 export class OAuthService {
   readonly connections: OAuthConnectionService;
-  private readonly authorizationFlowTtlMs: number;
+  private readonly flows: OAuthAuthorizationFlowService;
 
   constructor(
     private readonly registry: OAuthProviderRegistry,
     private readonly connectionRepository: OAuthConnectionRepository,
-    private readonly authorizationFlows: OAuthAuthorizationFlowRepository,
+    authorizationFlows: OAuthAuthorizationFlowRepository,
     private readonly cipher: SecretCipher,
     private readonly events: EventBus,
     private readonly sessionIssuer?: SessionIssuer,
     private readonly policies: OAuthServicePolicies = {},
     private readonly userProvisioner?: OAuth2UserProvisioner,
-    private readonly options: OAuthServiceOptions = {}
+    options: OAuthServiceOptions = {}
   ) {
-    this.authorizationFlowTtlMs = assertPositiveSafeInteger(
-      options.authorizationFlowTtlMs ?? 1000 * 60 * 10,
-      "oauth2.authorizationFlowTtlMs"
-    );
     this.connections = new OAuthConnectionService(registry, connectionRepository, cipher, events);
+    this.flows = new OAuthAuthorizationFlowService(registry, authorizationFlows, cipher, options);
   }
 
   getAuthorizationUrl(providerKey: string, redirectUri: string, state: string, scopes?: string[]): string {
-    return this.registry.get(providerKey).getAuthorizationUrl({ redirectUri, state, scopes });
+    return this.flows.getAuthorizationUrl(providerKey, redirectUri, state, scopes);
   }
 
   async startAuthorization(input: StartOAuthAuthorizationInput): Promise<StartOAuthAuthorizationResult> {
-    const strategy = this.registry.get(input.providerKey);
-    this.assertRedirectUriAllowed(strategy, input.redirectUri);
-
-    const state = randomToken();
-    const codeVerifier = randomToken();
-    const codeChallenge = pkceChallenge(codeVerifier);
-    const expiresAt = new Date(Date.now() + this.authorizationFlowTtlMs).toISOString();
-    const scopes = input.scopes ?? [];
-    await this.authorizationFlows.create({
-      stateHash: hashSecret(state),
-      providerKey: strategy.providerKey,
-      kind: input.kind,
-      actorId: input.actorId,
-      subjectKey: input.subjectKey,
-      redirectUri: input.redirectUri,
-      scopes,
-      codeVerifierEncrypted: await this.cipher.encrypt(codeVerifier),
-      expiresAt
-    });
-
-    return {
-      authorizationUrl: strategy.getAuthorizationUrl({
-        redirectUri: input.redirectUri,
-        state,
-        scopes,
-        codeChallenge,
-        codeChallengeMethod: "S256"
-      }),
-      state,
-      expiresAt
-    };
+    return this.flows.startAuthorization(input);
   }
 
   async completeLinkFlow(input: CompleteOAuthFlowInput & { actorId: EntityId }): Promise<OAuthConnection> {
-    const { flow, codeVerifier } = await this.consumeFlow(input, "link");
+    const { flow, codeVerifier } = await this.flows.consumeFlow(input, "link");
     if (flow.actorId !== input.actorId) {
       throw new UnauthorizedError("OAuth flow actor mismatch");
     }
@@ -159,7 +113,7 @@ export class OAuthService {
   }
 
   async completeLoginFlow(input: CompleteOAuthFlowInput): Promise<AuthResult> {
-    const { flow, codeVerifier } = await this.consumeFlow(input, "login");
+    const { flow, codeVerifier } = await this.flows.consumeFlow(input, "login");
     return this.completeLogin({
       providerKey: input.providerKey,
       code: input.code,
@@ -293,37 +247,6 @@ export class OAuthService {
     return this.connections.disconnect(subject, connectionId);
   }
 
-  private async consumeFlow(input: CompleteOAuthFlowInput, kind: OAuthAuthorizationKind) {
-    const strategy = this.registry.get(input.providerKey);
-    const flow = await this.authorizationFlows.consume(hashSecret(input.state), new Date().toISOString());
-    if (!flow) {
-      throw new UnauthorizedError("Invalid OAuth state");
-    }
-    if (flow.kind !== kind || flow.providerKey !== strategy.providerKey) {
-      throw new UnauthorizedError("OAuth flow mismatch");
-    }
-    if (flow.redirectUri !== input.redirectUri) {
-      throw new UnauthorizedError("OAuth redirect URI mismatch");
-    }
-    return {
-      flow,
-      codeVerifier: await this.cipher.decrypt(flow.codeVerifierEncrypted)
-    };
-  }
-
-  private assertRedirectUriAllowed(strategy: OAuthProviderStrategy, redirectUri: string): void {
-    const allowed = new Set([
-      ...(this.options.allowedRedirectUris ?? []),
-      ...(strategy.allowedRedirectUris ?? [])
-    ]);
-    if (allowed.size === 0) {
-      throw new Error(`OAuth2 redirect URI allowlist is required for provider: ${strategy.providerKey}`);
-    }
-    if (!allowed.has(redirectUri)) {
-      throw new UnauthorizedError("OAuth redirect URI is not allowed");
-    }
-  }
-
   private async provisionAndLogin(input: {
     strategy: OAuthProviderStrategy;
     profile: OAuthUserInfo;
@@ -415,23 +338,4 @@ export class OAuthService {
       metadata: input.metadata
     });
   }
-}
-
-function randomToken(): string {
-  return randomBytes(32).toString("base64url");
-}
-
-function hashSecret(value: string): string {
-  return createHash("sha256").update(value).digest("base64url");
-}
-
-function pkceChallenge(verifier: string): string {
-  return hashSecret(verifier);
-}
-
-function assertPositiveSafeInteger(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${name} must be a positive safe integer`);
-  }
-  return value;
 }

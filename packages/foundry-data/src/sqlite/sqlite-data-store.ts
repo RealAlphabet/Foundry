@@ -4,12 +4,14 @@ import type { EntityDefinition, EntityFields } from "../core/entity.js";
 import type { DataMigrationInput, MigrationPlan } from "../core/migrations.js";
 import type { DataAdapterCapabilities, DataStore, EntityRepository } from "../core/types.js";
 import { SQLiteEntityRepository } from "./sqlite-entity-repository.js";
+import type { SQLiteRepositoryObservability } from "./sqlite-entity-repository.js";
 import { SQLiteMigrationRunner } from "./sqlite-migration-runner.js";
 import { SQLiteTransactionManager } from "./sqlite-transaction-manager.js";
 
 export interface SQLiteDataOptions {
   path: string;
   pragmas?: Record<string, string | number | boolean>;
+  observability?: SQLiteRepositoryObservability;
 }
 
 interface TxContext {
@@ -33,6 +35,7 @@ export class SQLiteDataStore implements DataStore {
   };
 
   readonly db: SQLiteDatabase;
+  readonly observability?: SQLiteRepositoryObservability;
   readonly transaction = new SQLiteTransactionManager(this);
   private readonly migrations = new SQLiteMigrationRunner(this);
   private readonly repositories = new Map<string, SQLiteEntityRepository<EntityDefinition<string, EntityFields>>>();
@@ -41,6 +44,7 @@ export class SQLiteDataStore implements DataStore {
 
   constructor(options: SQLiteDataOptions | SQLiteDatabase) {
     this.db = "path" in options ? new Database(options.path) : options;
+    this.observability = "path" in options ? options.observability : undefined;
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
 

@@ -9,13 +9,23 @@ import {
 } from "foundry-events";
 
 test("outbox dispatcher publishes pending messages and marks them dispatched", async () => {
-  const published: Array<{ type: string; payload: unknown; actorId?: string }> = [];
+  const published: Array<{
+    type: string;
+    payload: unknown;
+    actorId?: string;
+    correlationId?: string;
+    traceId?: string;
+    metadata?: Record<string, unknown>;
+  }> = [];
   const messages: OutboxMessage[] = [
     {
       id: "event-1",
       type: "business.event",
       payload: { ok: true },
       actor: { type: "user", id: "user-1" },
+      correlationId: "corr-1",
+      traceId: "trace-1",
+      metadata: { requestId: "req-1" },
       createdAt: "2026-06-03T12:00:00.000Z"
     }
   ];
@@ -33,7 +43,14 @@ test("outbox dispatcher publishes pending messages and marks them dispatched", a
   };
   const eventBus: EventBus = {
     async emit(type, payload, options) {
-      published.push({ type, payload, actorId: options?.actor?.id });
+      published.push({
+        type,
+        payload,
+        actorId: options?.actor?.id,
+        correlationId: options?.correlationId,
+        traceId: options?.traceId,
+        metadata: options?.metadata
+      });
     }
   };
 
@@ -42,7 +59,16 @@ test("outbox dispatcher publishes pending messages and marks them dispatched", a
   });
 
   assert.equal(await dispatcher.dispatchPending(), 1);
-  assert.deepEqual(published, [{ type: "business.event", payload: { ok: true }, actorId: "user-1" }]);
+  assert.deepEqual(published, [
+    {
+      type: "business.event",
+      payload: { ok: true },
+      actorId: "user-1",
+      correlationId: "corr-1",
+      traceId: "trace-1",
+      metadata: { requestId: "req-1" }
+    }
+  ]);
   assert.equal(messages[0]?.dispatchedAt, "2026-06-03T13:00:00.000Z");
   assert.equal(await dispatcher.dispatchPending(), 0);
 });

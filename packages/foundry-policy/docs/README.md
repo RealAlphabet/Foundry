@@ -132,18 +132,16 @@ Utiliser `foundry-policy` pour :
 - policies partagees entre modules ;
 - validation stricte de config ;
 - composition `all` / `any` ;
-- future migration Business/Storage.
+- policies Business, Storage, Auth ou OAuth2 configurables par le developpeur.
 
 Utiliser `ActionCheck` pour :
 
 - garde-fous locaux tres proches d'une action ;
-- compatibilite temporaire ;
+- challenges ou garde-fous qui doivent retourner une etape requise ;
 - integrations tres specifiques.
 
-## Prochaine Etape
+## Regle
 
-Migrer progressivement :
+Les policies configurables vivent dans `foundry-policy`.
 
-- les policies Business vers `foundry-policy` ;
-- les checks variables Storage vers `foundry-policy` ;
-- garder les invariants de domaine dans les services.
+Les invariants de domaine restent dans les services metier.

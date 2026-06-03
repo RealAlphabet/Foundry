@@ -180,7 +180,7 @@ Le ledger conserve les garanties attendues :
 - stats coupon ;
 - diagnostics Business.
 
-## Ce qui reste a nettoyer
+## Etat actuel SQLite Business
 
 `sqlite-business.ts` ne contient plus les repositories SQLite legacy.
 
@@ -205,7 +205,7 @@ Si une ancienne table Business incompatible existe deja, l'initialisation doit e
 
 Les migrations destructives/non destructives seront un chantier separe quand les contrats seront stabilises.
 
-## Prochaine etape recommandee
+## Chantiers futurs non bloquants
 
 1. Ajouter des contract tests Business reutilisables pour futurs adapters PostgreSQL/MongoDB.
 2. Unifier proprement `BusinessTransactionManager` et `DataTransactionManager` pour eviter toute transaction imbriquee accidentelle.

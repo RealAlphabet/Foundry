@@ -112,7 +112,10 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
         options.provisioning?.userProvisioner,
         {
           allowedRedirectUris: options.allowedRedirectUris,
-          authorizationFlowTtlMs: options.authorizationFlowTtlMs
+          authorizationFlowTtlMs: options.authorizationFlowTtlMs,
+          observability: {
+            metrics: runtime.observability.metrics
+          }
         }
       );
       module.services = { oauth, providers: registry };

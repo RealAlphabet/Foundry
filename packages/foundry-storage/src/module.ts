@@ -98,12 +98,12 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
     },
     register(runtime: FoundryRuntime) {
       const mountPath = options.mountPath ?? "/storage";
-      const provider = options.provider ?? new LocalStorageProvider({
+      const provider = instrumentProvider(options.provider ?? new LocalStorageProvider({
         rootPath: options.local?.rootPath ?? ".foundry-storage",
         publicBaseUrl: options.local?.publicBaseUrl,
         maxUploadBytes: options.local?.maxUploadBytes,
         routeBasePath: `${mountPath}/_local`
-      });
+      }), runtime.observability);
       const repositories = instrumentRepositories(rawRepositories, runtime.observability);
       const events = runtime.services.events as EventBus | undefined;
       const services = createStorageServices(repositories, { provider, events });
@@ -229,4 +229,54 @@ function instrumentRepositories<T extends StorageRepositories>(repositories: T, 
     });
   }
   return instrumented as T;
+}
+
+function instrumentProvider<T extends StorageProvider>(provider: T, observability: FoundryObservability): T {
+  const instrumentedMethods = new Set(["createUpload", "completeUpload", "createDownload", "deleteObject"]);
+  return new Proxy(provider, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== "function" || typeof property !== "string" || !instrumentedMethods.has(property)) {
+        return value;
+      }
+      return (...args: unknown[]) => {
+        const startedAt = performance.now();
+        try {
+          const result = value.apply(target, args);
+          if (result && typeof result === "object" && "then" in result) {
+            return Promise.resolve(result)
+              .then((resolved) => {
+                recordProviderMetrics(observability, provider.name, property, "ok", startedAt);
+                return resolved;
+              })
+              .catch((error) => {
+                recordProviderMetrics(observability, provider.name, property, "error", startedAt);
+                throw error;
+              });
+          }
+          recordProviderMetrics(observability, provider.name, property, "ok", startedAt);
+          return result;
+        } catch (error) {
+          recordProviderMetrics(observability, provider.name, property, "error", startedAt);
+          throw error;
+        }
+      };
+    }
+  });
+}
+
+function recordProviderMetrics(
+  observability: FoundryObservability,
+  provider: string,
+  method: string,
+  status: "ok" | "error",
+  startedAt: number
+): void {
+  try {
+    const tags = { provider, method, status };
+    observability.metrics.increment("foundry.storage.provider.operation", 1, tags);
+    observability.metrics.observe("foundry.storage.provider.duration_ms", performance.now() - startedAt, tags);
+  } catch {
+    // Observability must not affect storage behavior.
+  }
 }

@@ -69,6 +69,43 @@ test("foundry-oauth2 exports typed action names", () => {
   assert.equal(oauth2ActionNames.loginComplete, "oauth2.login.complete");
 });
 
+test("foundry-oauth2 instruments authorization flow operations", async () => {
+  const points: Array<{ name: string; tags?: Record<string, unknown> }> = [];
+  const encryptionKey = randomBytes(32);
+  const core = await createFoundryIdentityPreset({
+    databasePath: ":memory:",
+    encryptionKey,
+    observability: {
+      metrics: {
+        increment(name, _value, tags) {
+          points.push({ name, tags });
+        },
+        observe(name, _value, tags) {
+          points.push({ name, tags });
+        },
+        gauge() {}
+      }
+    },
+    oauth2: {
+      providers: [fakeProvider()],
+      allowedRedirectUris: ["https://app.example.test/oauth2/callback"]
+    }
+  });
+  try {
+    await core.oauth2Module.services!.oauth.startAuthorization({
+      providerKey: "test",
+      kind: "login",
+      redirectUri: "https://app.example.test/oauth2/callback",
+      subjectKey: "oauth2:test"
+    });
+
+    assert.ok(points.some((point) => point.name === "foundry.oauth2.flow.operation"));
+    assert.ok(points.some((point) => point.tags?.providerKey === "test" && point.tags.operation === "start"));
+  } finally {
+    core.close();
+  }
+});
+
 test("foundry-oauth2 routes run action policies before provider callbacks", async () => {
   const encryptionKey = randomBytes(32);
   const policies = new PolicyRegistry([

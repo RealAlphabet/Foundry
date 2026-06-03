@@ -155,7 +155,11 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
     lifecycle.registerWorker(new OutboxDispatchWorker(
       outboxDispatcher,
       options.events?.worker?.intervalMs ?? 1000 * 10,
-      options.events?.worker?.batchSize ?? 100
+      options.events?.worker?.batchSize ?? 100,
+      {
+        logger: observability.logger,
+        metrics: observability.metrics
+      }
     ));
   }
   if (options.events?.outbox?.countPending) {
