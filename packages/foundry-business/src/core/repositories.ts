@@ -1,3 +1,4 @@
+import type { OutboxRepository } from "foundry-events";
 import type {
   Balance,
   BusinessDiagnosticsSnapshot,
@@ -135,7 +136,7 @@ export interface IdempotencyRepository {
   complete(scope: string, key: string, responseJson: string): Promise<IdempotencyRecord>;
 }
 
-export interface BusinessOutboxRepository {
+export interface BusinessOutboxRepository extends OutboxRepository<BusinessOutboxEvent> {
   append(input: Omit<BusinessOutboxEvent, "id" | "createdAt" | "dispatchedAt">): Promise<BusinessOutboxEvent>;
   listPending(limit?: number): Promise<BusinessOutboxEvent[]>;
   markDispatched(id: BusinessId, dispatchedAt?: string): Promise<void>;

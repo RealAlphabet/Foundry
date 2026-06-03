@@ -1,0 +1,8 @@
+{
+  "name": "foundry-observability",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-observability/src/index.js",
+  "types": "dist/packages/foundry-observability/src/index.d.ts",
+  "private": true
+}

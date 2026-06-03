@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RequestHandler } from "express";
+import { ActionPipeline } from "../src/core/actions/index.js";
 import { PersistentEventBus } from "../src/core/services/event-bus.js";
 import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
 import { SQLiteEventRepository } from "../src/infrastructure/sqlite/sqlite-event-repository.js";
+import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 import {
+  businessActionNames,
   businessCatalogEntities,
   businessCommerceFlowEntities,
   businessDataEntities,
@@ -21,6 +24,7 @@ import {
   createDataBusinessReadModelRepositories,
   createDataBusinessReliabilityRepositories,
   createDataBusinessSubscriptionRepositories,
+  createBusinessActionDefinitions,
   createBusinessServices,
   defineBusinessPolicy,
   formatAmount,
@@ -70,6 +74,41 @@ test("amount helpers parse and format minor units", () => {
   assert.equal(formatAmount("1000000000000000000", { decimals: 18 }, { trimTrailingZeros: true }), "1");
   assert.throws(() => parseAmount("10.999", { decimals: 2 }));
   assert.throws(() => parseAmount("1e18", { decimals: 0 }));
+});
+
+test("business action definitions can block before service handlers", async () => {
+  const policies = new PolicyRegistry([
+    definePolicy("business.action.denied", {
+      evaluate() {
+        return { effect: "deny", reason: "business_action_denied", publicMessage: "Business action denied" };
+      }
+    })
+  ]);
+  const actions = new ActionPipeline({
+    policies,
+    definitions: createBusinessActionDefinitions({
+      [businessActionNames.productPurchase]: { refs: [{ name: "business.action.denied" }] }
+    })
+  });
+  let handlerCalled = false;
+
+  const result = await actions.run(
+    businessActionNames.productPurchase,
+    { userId: "user-1", target: { type: "business.product", id: "product-1" } },
+    () => {
+      handlerCalled = true;
+      return "never";
+    },
+    { transactionManager: { run: async (work) => work() } }
+  );
+
+  assert.equal(handlerCalled, false);
+  assert.deepEqual(result, {
+    status: "blocked",
+    reason: "business_action_denied",
+    message: "Business action denied",
+    retryAfterSeconds: undefined
+  });
 });
 
 test("SQLiteBusinessPersistence fails on incompatible existing Business tables", () => {

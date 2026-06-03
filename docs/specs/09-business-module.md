@@ -26,21 +26,59 @@ Business ne doit pas posseder son propre moteur data, policy ou observability.
 
 ## Actions
 
-Actions critiques :
+Actions critiques implementees :
+
+```txt
+business.product.grant
+business.product.purchase
+business.subscription.create
+business.subscription.renew
+business.coupon.redeem
+business.gift_card.redeem
+business.ledger.transaction.create
+```
+
+Ces noms sont exportes depuis `foundry-business` :
+
+```ts
+import { businessActionNames } from "foundry-business";
+```
+
+Le module declare ces actions dans `FoundryModule.actions`, donc `FoundryModuleRegistry` les enregistre avant `module.register(runtime)`.
+
+Les routes sensibles pretes a l'emploi passent par :
+
+```ts
+runtime.actions.run(
+  businessActionNames.productPurchase,
+  context,
+  () => services.products.purchase(...),
+  { transactionManager: businessTransactionManager }
+);
+```
+
+La route reste un adapter HTTP.
+
+L'action pipeline porte :
+
+- security checks transversaux ;
+- policies runtime ;
+- ACL si l'action l'active ;
+- hooks ;
+- observability action ;
+- transaction manager d'action.
+
+Le service Business porte encore la logique metier et les transactions internes. Si une action ouvre deja une transaction, les repositories Business detectent la transaction active et evitent une double transaction non maitrisee.
+
+Actions ciblees a ajouter ensuite :
 
 ```txt
 business.wallet.create
-business.ledger.transact
-business.product.purchase
 business.purchase.settle
 business.quote.expire
-business.subscription.create
-business.subscription.renew
 business.subscription.cancel
 business.subscription.cancel_at_period_end
 business.subscription.expire
-business.coupon.redeem
-business.gift_card.redeem
 ```
 
 Ces actions doivent passer par action pipeline.
@@ -75,7 +113,9 @@ Exemples :
 
 Routes Business pretes a l'emploi restent optionnelles.
 
-Elles doivent appeler les actions Business.
+Les routes de lecture peuvent appeler directement les services.
+
+Les routes mutatrices critiques doivent appeler les actions Business.
 
 Le developpeur peut :
 
@@ -104,5 +144,5 @@ Refactor cible :
 
 - extraire policies vers `foundry-policy` ;
 - deplacer persistence vers `foundry-data` ;
-- transformer les operations critiques en actions ;
+- completer les operations critiques restantes en actions ;
 - garder l'API service actuelle comme facade temporaire.

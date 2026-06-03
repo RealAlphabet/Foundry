@@ -1,4 +1,5 @@
 import { DomainError, type EventBus, type FoundryObservability } from "foundation-core";
+import { createOutboxDispatcher, type OutboxDispatcher } from "foundry-events";
 import {
   assertCurrencyDecimals,
   assertMinorUnitAmount,
@@ -910,20 +911,25 @@ export class IdempotencyService {
   }
 }
 
-export class BusinessOutboxService {
-  constructor(private readonly repos: BusinessRepositories, private readonly eventBus: EventBus) {}
+export class BusinessOutboxService implements OutboxDispatcher {
+  private readonly dispatcher: OutboxDispatcher;
+
+  constructor(private readonly repos: BusinessRepositories, eventBus: EventBus) {
+    this.dispatcher = createOutboxDispatcher(repos.outbox, eventBus, {
+      map: (event) => ({
+        type: event.type,
+        payload: event.payload,
+        options: { actor: event.actor, actorId: event.actor?.id }
+      })
+    });
+  }
 
   listPending(limit?: number): Promise<BusinessOutboxEvent[]> {
     return this.repos.outbox.listPending(limit);
   }
 
   async dispatchPending(limit?: number): Promise<number> {
-    const events = await this.repos.outbox.listPending(limit);
-    for (const event of events) {
-      await this.eventBus.emit(event.type, event.payload, { actorId: event.actor?.id });
-      await this.repos.outbox.markDispatched(event.id);
-    }
-    return events.length;
+    return this.dispatcher.dispatchPending(limit);
   }
 }
 

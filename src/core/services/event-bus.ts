@@ -1,11 +1,12 @@
 import type { EventRepository } from "../repositories/index.js";
 import type { EntityId, FoundationEvent, FoundationEventType } from "../types/index.js";
+import type { EventBus as FoundryEventBus, EventEmitOptions } from "foundry-events";
 
-export interface EventBus {
+export interface EventBus extends FoundryEventBus {
   emit<TPayload>(
     type: FoundationEventType,
     payload: TPayload,
-    options?: { actorId?: EntityId }
+    options?: EventEmitOptions & { actorId?: EntityId }
   ): Promise<FoundationEvent<TPayload>>;
 }
 
@@ -15,10 +16,10 @@ export class PersistentEventBus implements EventBus {
   emit<TPayload>(
     type: FoundationEventType,
     payload: TPayload,
-    options: { actorId?: EntityId } = {}
+    options: EventEmitOptions & { actorId?: EntityId } = {}
   ): Promise<FoundationEvent<TPayload>> {
     return this.events.append({
-      actorId: options.actorId,
+      actorId: options.actorId ?? options.actor?.id,
       type,
       payload
     });

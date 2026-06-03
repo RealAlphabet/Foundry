@@ -1,10 +1,13 @@
 import type { AuthenticationService, EventBus, FoundryModule, FoundryObservability, FoundryRuntime } from "foundation-core";
+import type { ActionTransactionManager } from "foundation-core";
+import type { BusinessActionPolicyMap } from "./core/actions.js";
 import type { AmountPolicy } from "./core/types.js";
-import type { BusinessRepositories } from "./core/repositories.js";
+import type { BusinessRepositories, BusinessTransactionManager } from "./core/repositories.js";
 import type { BusinessPolicyRegistry } from "./core/policies.js";
 import type { CouponEffectProcessorRegistry } from "./core/effects.js";
 import type { WalletResolver } from "./core/wallet-resolution.js";
 import type { PriceResolver } from "./core/price-resolution.js";
+import { createBusinessActionDefinitions } from "./core/actions.js";
 import { createBusinessServices, type BusinessServices } from "./core/services.js";
 import { createBusinessRoutes } from "./api/business-routes.js";
 import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrastructure/sqlite/index.js";
@@ -17,6 +20,7 @@ export interface BusinessModuleOptions {
   amountPolicy?: AmountPolicy;
   walletResolver?: WalletResolver;
   priceResolver?: PriceResolver;
+  actionPolicies?: BusinessActionPolicyMap;
   sqlite?: SQLiteBusinessOptions;
 }
 
@@ -28,6 +32,7 @@ export interface BusinessModule extends FoundryModule {
 export function createBusinessModule(options: BusinessModuleOptions = {}): BusinessModule {
   const module: BusinessModule = {
     name: "foundry-business",
+    actions: createBusinessActionDefinitions(options.actionPolicies),
     register(runtime: FoundryRuntime) {
       const auth = runtime.services.auth as AuthenticationService | undefined;
       const events = runtime.services.events as EventBus | undefined;
@@ -50,7 +55,15 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
       module.repositories = repositories;
       module.services = services;
 
-      runtime.mount(options.mountPath ?? "/business", createBusinessRoutes({ auth, services }));
+      runtime.mount(
+        options.mountPath ?? "/business",
+        createBusinessRoutes({
+          auth,
+          services,
+          actions: runtime.actions,
+          transactionManager: toActionTransactionManager(repositories.transactions)
+        })
+      );
       runtime.services.business = services;
       runtime.repositories.business = repositories;
       runtime.observability.health.register({
@@ -71,6 +84,12 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
   };
 
   return module;
+}
+
+function toActionTransactionManager(transactions: BusinessTransactionManager): ActionTransactionManager {
+  return {
+    run: (work) => transactions.run(() => work())
+  };
 }
 
 function instrumentRepositories<T extends BusinessRepositories>(repositories: T, observability: FoundryObservability): T {

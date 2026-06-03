@@ -1,5 +1,6 @@
 export * from "./api/app.js";
 export * from "./api/middlewares/index.js";
+export * from "./api/routes/index.js";
 export * from "./core/actions/index.js";
 export * from "./core/repositories/index.js";
 export * from "./core/security/index.js";
@@ -8,5 +9,7 @@ export * from "./core/types/index.js";
 export * from "./foundation.js";
 export * from "./foundry-module.js";
 export * from "./foundry-module-registry.js";
+export * from "./infrastructure/crypto/index.js";
 export * from "./infrastructure/passkeys/index.js";
 export * from "./infrastructure/security/index.js";
+export * from "./infrastructure/sqlite/index.js";

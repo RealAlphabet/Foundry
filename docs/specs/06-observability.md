@@ -15,10 +15,16 @@ foundry-observability-prometheus
 foundry-observability-sentry
 ```
 
+Etat actuel :
+
+- `foundry-observability` existe ;
+- Core re-exporte encore les contrats depuis `foundation-core` pour compatibilite ;
+- les adapters OpenTelemetry, Prometheus et Sentry restent hors cycle actuel.
+
 ## Contrats
 
 ```ts
-interface Observability {
+interface FoundryObservability {
   logger: Logger;
   metrics: MetricsSink;
   tracer: Tracer;
@@ -29,7 +35,9 @@ interface Observability {
 
 ## Noop par defaut
 
-Le kernel fournit une implementation noop.
+`foundry-observability` fournit `createNoopObservability`.
+
+Le kernel l'utilise par defaut.
 
 Raisons :
 
@@ -84,11 +92,9 @@ Diagnostics pour admin :
 
 ## Migration depuis l'etat actuel
 
-L'observability existe dans Core.
+L'observability a ete extraite dans `foundry-observability`.
 
-Cible :
+Reste a faire :
 
-- extraire les contrats dans `foundry-observability` ;
-- garder `createNoopObservability` ;
-- faire consommer le package par kernel, auth, business, storage ;
+- remplacer progressivement les imports internes `foundation-core` par `foundry-observability` dans les modules ;
 - ajouter adapters optionnels plus tard.

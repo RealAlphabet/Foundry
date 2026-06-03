@@ -1,0 +1,11 @@
+{
+  "name": "foundry-auth",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-auth/src/index.js",
+  "types": "dist/packages/foundry-auth/src/index.d.ts",
+  "private": true,
+  "dependencies": {
+    "foundation-core": "file:../.."
+  }
+}

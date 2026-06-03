@@ -27,6 +27,15 @@
       "foundry-policy": [
         "packages/foundry-policy/src/index.ts"
       ],
+      "foundry-events": [
+        "packages/foundry-events/src/index.ts"
+      ],
+      "foundry-observability": [
+        "packages/foundry-observability/src/index.ts"
+      ],
+      "foundry-auth": [
+        "packages/foundry-auth/src/index.ts"
+      ],
       "foundry-business": [
         "packages/foundry-business/src/index.ts"
       ],
