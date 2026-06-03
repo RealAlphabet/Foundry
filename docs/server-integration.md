@@ -97,6 +97,20 @@ app.get(
 app.listen(4000);
 ```
 
+`createFoundationCore(...)` est la facade compatible du preset identity.
+
+Pour un runtime sans Auth/OAuth2 preinstalle :
+
+```ts
+import { createFoundryKernel } from "foundation-core";
+
+const foundry = createFoundryKernel({
+  databasePath: "foundry.sqlite"
+});
+
+await foundry.register(createStorageModule(...));
+```
+
 Dans ce mode, les routes Foundation Core sont disponibles sous :
 
 ```txt

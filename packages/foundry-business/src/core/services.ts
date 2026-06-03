@@ -1,4 +1,6 @@
-import { DomainError, type EventBus, type FoundryObservability } from "foundation-core";
+import { DomainError } from "foundation-core";
+import type { EventBus } from "foundry-events";
+import type { FoundryObservability } from "foundry-observability";
 import { createOutboxDispatcher, type OutboxDispatcher } from "foundry-events";
 import {
   assertCurrencyDecimals,

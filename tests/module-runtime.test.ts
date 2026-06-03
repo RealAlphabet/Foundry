@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AclResourceLoaderRegistry, AclRuleRegistry, defineAclResourceLoader, defineAclRule } from "../packages/foundry-acl/src/index.js";
+import { defineEntity, field, FoundryDataRuntime, SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 import {
   ActionPipeline,
+  createFoundryKernel,
   createNoopObservability,
   FoundryModuleRegistry,
   FoundryModuleRegistryError,
@@ -13,6 +15,7 @@ import {
 function testRuntime(options: {
   policies?: PolicyRegistry;
   acl?: { rules: AclRuleRegistry; loaders: AclResourceLoaderRegistry };
+  data?: FoundryDataRuntime;
 } = {}) {
   const observability = createNoopObservability();
   const actions = new ActionPipeline({
@@ -24,6 +27,7 @@ function testRuntime(options: {
     app: {} as FoundryRuntime["app"],
     observability,
     actions,
+    data: options.data,
     services: {},
     repositories: {},
     mount() {}
@@ -46,6 +50,67 @@ test("module registry rejects duplicate modules", async () => {
     () => modules.register({ name: "sample", register() {} }),
     (error) => error instanceof FoundryModuleRegistryError && error.code === "module_already_registered"
   );
+});
+
+test("foundry kernel starts without identity services", async () => {
+  const kernel = createFoundryKernel({ databasePath: ":memory:" });
+
+  assert.equal(kernel.services.auth, undefined);
+  assert.ok(kernel.runtime.data);
+  await kernel.register({
+    name: "kernel-module",
+    register(runtime) {
+      runtime.services.kernelModule = true;
+    }
+  });
+  assert.equal(kernel.services.kernelModule, true);
+  kernel.close();
+});
+
+test("module registry rejects data declarations without data runtime", async () => {
+  const { modules } = testRuntime();
+  const entity = defineEntity("module.needs_data", {
+    collection: "module_needs_data",
+    fields: {
+      id: field.id()
+    }
+  });
+
+  await assert.rejects(
+    () => modules.register({
+      name: "needs-data",
+      data: { entities: [entity] },
+      register() {}
+    }),
+    (error) => error instanceof FoundryModuleRegistryError && error.code === "module_data_runtime_required"
+  );
+});
+
+test("module registry registers declared data before module register", async () => {
+  const data = new FoundryDataRuntime({ store: new SQLiteDataStore({ path: ":memory:" }) });
+  const { modules } = testRuntime({ data });
+  const entity = defineEntity("module.record", {
+    collection: "module_records",
+    fields: {
+      id: field.id(),
+      name: field.text()
+    }
+  });
+  const events: string[] = [];
+
+  await modules.register({
+    name: "data-module",
+    data: { entities: [entity] },
+    async register() {
+      await data.store.repo(entity).create({ name: "ready" });
+      events.push("register");
+    }
+  });
+
+  assert.deepEqual(events, ["register"]);
+  assert.equal(await data.store.repo(entity).count(), 1);
+  assert.deepEqual(data.listModules().map((module) => module.name), ["data-module"]);
+  await data.store.close?.();
 });
 
 test("module registry rejects missing required dependencies", async () => {

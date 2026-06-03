@@ -111,6 +111,10 @@ Une application peut afficher les sessions avec :
 
 ## OAuth
 
+`foundation.oauth` reste compatible avec les routes historiques `/oauth`.
+
+`foundation.oauth2` cible le module separe monte sur `/oauth2`.
+
 Demarrer une connexion Google :
 
 ```ts
@@ -150,6 +154,21 @@ Supprimer une connexion :
 
 ```ts
 await foundation.oauth.disconnect(connectionId);
+```
+
+Avec le module OAuth2 separe :
+
+```ts
+const { authorizationUrl, state } = await foundation.oauth2.connect(
+  "google",
+  "http://localhost:5173/oauth2/google/callback"
+);
+
+const connection = await foundation.oauth2.complete(
+  "google",
+  params.get("code")!,
+  "http://localhost:5173/oauth2/google/callback"
+);
 ```
 
 ## Vue

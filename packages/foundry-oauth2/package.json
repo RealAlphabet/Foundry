@@ -1,0 +1,12 @@
+{
+  "name": "foundry-oauth2",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-oauth2/src/index.js",
+  "types": "dist/packages/foundry-oauth2/src/index.d.ts",
+  "private": true,
+  "dependencies": {
+    "foundation-core": "file:../..",
+    "foundry-data": "file:../foundry-data"
+  }
+}

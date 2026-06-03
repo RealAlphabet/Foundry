@@ -109,6 +109,50 @@ capabilities: {
 }
 ```
 
+## Runtime Global
+
+`foundry-data` fournit maintenant `FoundryDataRuntime`.
+
+Le kernel expose un port optionnel :
+
+```ts
+runtime.data.registerModuleData(moduleName, module.data)
+```
+
+`FoundryModuleRegistry` applique les declarations data avant `module.register(runtime)`.
+
+Ordre :
+
+```txt
+1. valider module/dependencies
+2. enregistrer actions
+3. enregistrer policies
+4. enregistrer ACL
+5. appliquer module.data via runtime.data
+6. enregistrer observability
+7. appeler module.register(runtime)
+```
+
+`createFoundationCore(...)` cree un `FoundryDataRuntime` par defaut sur la connexion SQLite Core.
+
+Le developpeur peut fournir son propre store :
+
+```ts
+import { FoundryDataRuntime, SQLiteDataStore } from "foundry-data";
+
+const foundry = createFoundationCore({
+  databasePath: "core.sqlite",
+  encryptionKey,
+  data: {
+    runtime: new FoundryDataRuntime({
+      store: new SQLiteDataStore({ path: "data.sqlite" })
+    })
+  }
+});
+```
+
+Un module qui declare `data` sans runtime data disponible est refuse explicitement.
+
 Une action critique peut exiger :
 
 ```ts
@@ -208,3 +252,10 @@ Cible progressive :
 3. migrer ledger avec garanties transactionnelles ;
 4. migrer Auth ;
 5. preparer Storage sur data layer des le depart.
+
+Etat actuel :
+
+- `foundry-data` existe ;
+- Business et Storage declarent deja des entites ;
+- `FoundryDataRuntime` applique les declarations module ;
+- Business et Storage gardent encore leurs repositories metier propres.

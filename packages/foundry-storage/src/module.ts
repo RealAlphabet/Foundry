@@ -4,11 +4,11 @@ import type {
   ActionCheck,
   ActionHooks,
   AuthenticationService,
-  EventBus,
   FoundryModule,
-  FoundryObservability,
   FoundryRuntime
 } from "foundation-core";
+import type { EventBus } from "foundry-events";
+import type { FoundryObservability } from "foundry-observability";
 import type { PolicySet } from "foundry-policy";
 import type { RequestHandler } from "express";
 import { createStorageAdminRoutes, createStorageRoutes } from "./api/storage-routes.js";

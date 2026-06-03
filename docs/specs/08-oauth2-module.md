@@ -8,6 +8,18 @@ OAuth2 ne doit pas signifier seulement "login with Google".
 
 Il gere des connexions externes liees a un subject.
 
+## Etat implementation
+
+`packages/foundry-oauth2` existe et expose :
+
+- `createOAuth2Module(options)` ;
+- `oauth2ActionNames` ;
+- `createOAuth2ActionDefinitions` ;
+- `OAuthProviderRegistry` ;
+- les strategies compatibles Google/Discord historiques.
+
+Core garde encore `OAuthService` et les exports historiques pendant la migration.
+
 ## Concepts
 
 ### OAuth2Provider
@@ -55,6 +67,15 @@ oauth2.login.complete
 oauth2.connection.use
 ```
 
+Ces actions sont declarees par `createOAuth2Module`.
+
+Elles permettent de brancher des policies runtime sur :
+
+- liaison de compte externe ;
+- completion callback ;
+- usage d'une connexion externe ;
+- login OAuth2 futur.
+
 ## Policies
 
 Policies recommandees :
@@ -79,6 +100,14 @@ oauth2.login.complete
 
 Auth reste responsable des sessions.
 
+Etat actuel : le module supporte surtout le link/unlink de connexions OAuth2 a un utilisateur authentifie.
+
+Le login OAuth2 complet reste a specialiser plus tard avec une policy explicite :
+
+```txt
+oauth2.login.complete -> policy -> auth session
+```
+
 ## Storage tokens
 
 Les tokens OAuth2 sont secrets.
@@ -101,6 +130,45 @@ Routes optionnelles :
 /oauth2/connections/:id
 ```
 
+Par compatibilite, le module monte par defaut les routes historiques sur `/oauth`.
+
+Le developpeur peut choisir :
+
+```ts
+foundry.register(
+  createOAuth2Module({
+    encryptionKey,
+    mountPath: "/oauth2",
+    providers: [myProvider],
+    routes: { enabled: true }
+  })
+);
+```
+
+## Persistence
+
+Avec le repository SQLite historique, `oauth_connections.user_id` reference `users.id`.
+
+Donc en SQLite actuel, OAuth2 doit soit :
+
+- partager le repository/stockage auth existant ;
+- recevoir un `repositories.connections` compatible ;
+- utiliser un adapter futur qui modelise cette contrainte differemment.
+
+Exemple avec le repository Core existant pendant la transition :
+
+```ts
+foundry.register(
+  createOAuth2Module({
+    encryptionKey,
+    providers: [myProvider],
+    repositories: {
+      connections: foundry.repositories.oauthConnections
+    }
+  })
+);
+```
+
 ## Migration depuis l'etat actuel
 
 Aujourd'hui :
@@ -109,10 +177,15 @@ Aujourd'hui :
 - Google/Discord sont configures dans `createFoundationCore` ;
 - repository SQLite est specifique.
 
-Cible :
+Fait :
 
 - `createOAuth2Module` ;
 - provider registry extensible ;
+- actions OAuth2 declaratives.
+
+Reste :
+
 - data declarations OAuth2 ;
 - policies link/login/usage ;
-- integration Auth optionnelle.
+- integration Auth login optionnelle ;
+- deplacement physique des sources hors Core.

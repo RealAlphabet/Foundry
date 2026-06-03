@@ -76,6 +76,10 @@ data: {
 
 Le module ne cree pas directement des tables SQLite.
 
+`FoundryModuleRegistry` transmet maintenant ces declarations a `runtime.data` avant `module.register(runtime)`.
+
+Si le module declare `data` mais qu'aucun runtime data n'est configure, l'enregistrement echoue avec `module_data_runtime_required`.
+
 ## Actions
 
 Un module declare ses actions :

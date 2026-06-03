@@ -8,6 +8,7 @@ import type { FoundationClientOptions } from "./types.js";
 export class FoundationClient {
   readonly auth: AuthClient;
   readonly oauth: OAuthClient;
+  readonly oauth2: OAuthClient;
   readonly sessions: SessionsClient;
   readonly security: SecurityClient;
 
@@ -17,6 +18,7 @@ export class FoundationClient {
     this.http = new FoundationHttpClient(options);
     this.auth = new AuthClient(this.http);
     this.oauth = new OAuthClient(this.http);
+    this.oauth2 = new OAuthClient(this.http, "/oauth2");
     this.sessions = new SessionsClient(this.http);
     this.security = new SecurityClient(this.http);
   }

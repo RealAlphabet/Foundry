@@ -1,5 +1,5 @@
-import type { EventBus } from "foundation-core";
 import { ConflictError } from "foundation-core";
+import type { EventBus } from "foundry-events";
 import type { StorageProvider } from "./provider.js";
 import type { StorageRepositories } from "./repositories.js";
 import { StorageForbiddenError, StorageNotFoundError, StorageError } from "./errors.js";

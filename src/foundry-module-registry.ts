@@ -62,6 +62,7 @@ export class FoundryModuleRegistry implements FoundryModuleRuntimeRegistry {
     this.registerActions(module);
     this.registerPolicies(module);
     this.registerAcl(module);
+    await this.registerData(module);
     this.registerObservability(module);
 
     await module.register(this.runtime);
@@ -130,6 +131,18 @@ export class FoundryModuleRegistry implements FoundryModuleRuntimeRegistry {
     for (const loader of loaders) {
       this.acl!.loaders!.register(loader);
     }
+  }
+
+  private async registerData(module: FoundryModule): Promise<void> {
+    const hasData = (module.data?.entities?.length ?? 0) > 0 || (module.data?.migrations?.length ?? 0) > 0;
+    if (!hasData) return;
+    if (!this.runtime.data) {
+      throw new FoundryModuleRegistryError(
+        `Foundry module declares data but no data runtime is configured: ${module.name}`,
+        "module_data_runtime_required"
+      );
+    }
+    await this.runtime.data.registerModuleData(module.name, module.data!);
   }
 
   private registerObservability(module: FoundryModule): void {

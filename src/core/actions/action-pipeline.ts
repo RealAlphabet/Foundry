@@ -1,4 +1,4 @@
-import { createNoopObservability, type FoundryObservability } from "../observability.js";
+import { createNoopObservability, type FoundryObservability } from "foundry-observability";
 import type { AclContext, AclDecision, AclResource, AclSubject } from "foundry-acl";
 import type { PolicyContext, PolicyEngine, PolicyEvaluationResult, PolicySet } from "foundry-policy";
 import type {

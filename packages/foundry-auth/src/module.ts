@@ -44,6 +44,7 @@ import {
   TotpService,
   type ApiDependencies
 } from "foundation-core";
+import { authDataEntities } from "./entities.js";
 
 export interface AuthModuleOptions {
   databasePath?: string;
@@ -116,7 +117,13 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
   const module: AuthModule = {
     name: "foundry-auth",
     version: "0.1.0",
-    dependencies: [{ name: "foundation-core", required: true }],
+    dependencies: [
+      { name: "foundation-core", required: true },
+      { name: "foundry-data", required: true }
+    ],
+    data: {
+      entities: authDataEntities
+    },
     actions: AUTH_ACTIONS,
     register(runtime: FoundryRuntime) {
       const services = createAuthServices(options, repositories, runtime);

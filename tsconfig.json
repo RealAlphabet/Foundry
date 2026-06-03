@@ -36,6 +36,9 @@
       "foundry-auth": [
         "packages/foundry-auth/src/index.ts"
       ],
+      "foundry-oauth2": [
+        "packages/foundry-oauth2/src/index.ts"
+      ],
       "foundry-business": [
         "packages/foundry-business/src/index.ts"
       ],

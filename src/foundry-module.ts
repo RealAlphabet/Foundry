@@ -3,13 +3,14 @@ import type { ActionRunner } from "./core/actions/index.js";
 import type { ActionDefinition } from "./core/actions/index.js";
 import type { AclResourceLoader, AclRule } from "foundry-acl";
 import type { PolicyDefinition } from "foundry-policy";
-import type { DiagnosticsProvider, FoundryObservability, HealthCheck } from "./core/observability.js";
+import type { DiagnosticsProvider, FoundryObservability, HealthCheck } from "foundry-observability";
 
 export interface FoundryRuntime {
   app: Express;
   mount(path: string, router: Router): void;
   observability: FoundryObservability;
   actions: ActionRunner;
+  data?: FoundryRuntimeDataPort;
   services: Record<string, unknown>;
   repositories: Record<string, unknown>;
   modules?: FoundryModuleRuntimeRegistry;
@@ -37,6 +38,10 @@ export interface FoundryModuleDependency {
 export interface FoundryModuleDataDefinition {
   entities?: readonly unknown[];
   migrations?: readonly unknown[];
+}
+
+export interface FoundryRuntimeDataPort {
+  registerModuleData(moduleName: string, data: FoundryModuleDataDefinition): Promise<void> | void;
 }
 
 export type FoundryModulePolicyDeclaration = PolicyDefinition | FoundryModulePolicyDescriptor;

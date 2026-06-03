@@ -10,6 +10,7 @@ export * from "./foundation.js";
 export * from "./foundry-module.js";
 export * from "./foundry-module-registry.js";
 export * from "./infrastructure/crypto/index.js";
+export * from "./infrastructure/oauth/index.js";
 export * from "./infrastructure/passkeys/index.js";
 export * from "./infrastructure/security/index.js";
 export * from "./infrastructure/sqlite/index.js";

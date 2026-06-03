@@ -1,7 +1,7 @@
 import type { OAuthConnectionRepository } from "../repositories/index.js";
 import type { EntityId, OAuthConnection } from "../types/index.js";
 import { ConflictError, NotFoundError } from "./errors.js";
-import type { EventBus } from "./event-bus.js";
+import type { EventBus } from "foundry-events";
 import type { OAuthProviderRegistry } from "./oauth-provider-strategy.js";
 import type { SecretCipher } from "./ports.js";
 

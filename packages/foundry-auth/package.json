@@ -6,6 +6,7 @@
   "types": "dist/packages/foundry-auth/src/index.d.ts",
   "private": true,
   "dependencies": {
-    "foundation-core": "file:../.."
+    "foundation-core": "file:../..",
+    "foundry-data": "file:../foundry-data"
   }
 }

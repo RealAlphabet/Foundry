@@ -1,4 +1,4 @@
-import type { FoundryObservability } from "../observability.js";
+import type { FoundryObservability } from "foundry-observability";
 import type { AclEngine, AclResourceResolver } from "foundry-acl";
 import type { PolicyEngine, PolicySet } from "foundry-policy";
 import type {

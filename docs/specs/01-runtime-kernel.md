@@ -26,6 +26,31 @@ interface FoundryRuntime {
 }
 ```
 
+Etat implementation :
+
+- `createFoundryKernel(...)` cree un runtime pur sans Auth/OAuth2 ;
+- `createFoundryIdentityPreset(...)` compose la couche identity historique ;
+- `createFoundationCore(...)` reste l'alias compatible du preset identity.
+
+Exemple kernel pur :
+
+```ts
+const foundry = createFoundryKernel({
+  databasePath: "foundry.sqlite"
+});
+
+await foundry.register(createStorageModule(...));
+```
+
+Exemple identity compatible :
+
+```ts
+const foundry = createFoundryIdentityPreset({
+  databasePath: "identity.sqlite",
+  encryptionKey
+});
+```
+
 Les registries sont ouvertes :
 
 ```ts
@@ -132,7 +157,9 @@ Les modules peuvent definir des erreurs specialisees qui heritent de `DomainErro
 
 ## Migration depuis l'etat actuel
 
-L'actuel `createFoundationCore` devient progressivement une composition de modules :
+L'actuel `createFoundationCore` est conserve comme facade compatible.
+
+La cible reste une composition explicite :
 
 ```ts
 createFoundryKernel(...)
