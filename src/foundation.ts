@@ -1,6 +1,6 @@
 import { createApp } from "./api/app.js";
 import type { FoundryModule, FoundryRuntime } from "./foundry-module.js";
-import { ActionPipeline, type ActionDefinition } from "./core/actions/index.js";
+import { ActionPipeline, type ActionAclPipelinePort, type ActionDefinition } from "./core/actions/index.js";
 import type { PolicyEngine } from "foundry-policy";
 import { createNoopObservability, type FoundryObservability } from "./core/observability.js";
 import {
@@ -60,6 +60,7 @@ export interface FoundationCoreOptions {
   actions?: {
     definitions?: ActionDefinition[];
     policies?: PolicyEngine;
+    acl?: ActionAclPipelinePort;
   };
   security?: {
     policies?: SecurityPolicyMap;
@@ -139,6 +140,7 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     observability,
     security,
     policies: options.actions?.policies,
+    acl: options.actions?.acl,
     transactionManager: actionTransactions,
     definitions: [
       { name: "auth.register", consumeFlowOnSuccess: true },

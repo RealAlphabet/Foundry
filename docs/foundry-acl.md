@@ -23,6 +23,9 @@ Ce subject peut-il faire cette action sur cette ressource avec ces attributs ?
 ```ts
 AclSubject
 AclResource
+AclResourceRef
+AclResourceLoader
+AclResourceLoaderRegistry
 AclContext
 AclDecision
 AclRule
@@ -52,13 +55,71 @@ const acl = new AclRuleRegistry([
 ]);
 ```
 
+## Chargement De Ressource
+
+L'ActionPipeline ne doit pas charger lui-meme les ressources metier.
+
+Un module fournit un loader :
+
+```ts
+import { AclResourceLoaderRegistry, defineAclResourceLoader } from "foundry-acl";
+
+const resources = new AclResourceLoaderRegistry([
+  defineAclResourceLoader({
+    type: "storage.object",
+    async load(ctx) {
+      const object = await storage.repositories.objects.findById(ctx.ref.id!);
+      if (!object) return null;
+
+      return {
+        type: "storage.object",
+        id: object.id,
+        owner: object.owner,
+        attributes: {
+          bucketId: object.bucketId,
+          contentType: object.contentType,
+          deletedAt: object.deletedAt
+        }
+      };
+    }
+  })
+]);
+```
+
+Puis le runtime branche engine et loaders :
+
+```ts
+const foundry = createFoundationCore({
+  databasePath: "foundry.sqlite",
+  encryptionKey,
+  actions: {
+    acl: {
+      engine: acl,
+      resources
+    }
+  }
+});
+```
+
+Une action active l'ACL explicitement :
+
+```ts
+foundry.actions.register({
+  name: "storage.object.delete",
+  acl: "required"
+});
+```
+
+Si `acl: "required"` est configure sans engine, le pipeline echoue avec `action_acl_engine_required`.
+
+Si aucune ressource n'est resolue, l'action est bloquee avec `acl_resource_not_found`.
+
 ## Limite Actuelle
 
-Le package contient seulement les contrats et un registry simple.
+Le package contient les contrats, un registry de rules et un registry de loaders.
 
-Il n'est pas encore branche comme etape officielle de l'ActionPipeline, car l'ACL a besoin d'une specification plus riche :
+L'ActionPipeline supporte l'ACL de maniere optionnelle et explicite, mais la specification ABAC avancee reste a faire :
 
-- chargement de ressource ;
 - attributs subject/resource ;
 - cache ;
 - multi-tenant ;

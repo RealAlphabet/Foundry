@@ -33,6 +33,7 @@ ActionRunner
 ActionDefinition
 ActionCheck
 ActionHooks
+ActionAclMode
 ```
 
 `createFoundationCore(...)` expose maintenant :
@@ -57,6 +58,18 @@ auth.flow.complete:<type>
 ```
 
 `SecurityService` reste responsable des flows et des verifiers de challenges. L'action pipeline orchestre l'action nommee, les hooks, les checks, la transaction, l'observabilite et la consommation du flow apres succes.
+
+Le pipeline peut aussi recevoir :
+
+```ts
+new ActionPipeline({
+  policies,
+  acl: {
+    engine,
+    resources
+  }
+});
+```
 
 ## Action context
 
@@ -83,12 +96,13 @@ Ordre recommande :
 5. rate limits
 6. captcha/challenge if configured
 7. policy engine
-8. ACL engine if configured
-9. transaction boundary if action requires it
-10. handler
-11. outbox/events
-12. after hooks
-13. metrics/traces/logs
+8. ACL engine if configured and action enables it
+9. action checks
+10. transaction boundary if action requires it
+11. handler
+12. outbox/events
+13. after hooks
+14. metrics/traces/logs
 ```
 
 ## Checks
@@ -109,6 +123,39 @@ Exemples :
 - TOTP requis ;
 - entitlement requis ;
 - ACL ABAC.
+
+`ActionCheck` reste le niveau bas. Les policies generiques et l'ACL ont maintenant des etapes dediees.
+
+## ACL
+
+Une action active l'ACL explicitement :
+
+```ts
+runtime.actions.register({
+  name: "storage.object.delete",
+  acl: "required"
+});
+```
+
+Modes :
+
+```ts
+acl: "required" | "optional" | "none"
+```
+
+Le pipeline construit :
+
+- un subject depuis `userId` ou `actorId` ;
+- une resource depuis `target` ;
+- une ressource enrichie via `AclResourceLoaderRegistry` si configure.
+
+Si `acl: "required"` est configure sans engine, l'action echoue avec :
+
+```txt
+action_acl_engine_required
+```
+
+Si le subject, la target ou la resource manquent, l'action est bloquee avant le handler.
 
 ## Transactions
 

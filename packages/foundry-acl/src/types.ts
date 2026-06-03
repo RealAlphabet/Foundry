@@ -11,6 +11,11 @@ export interface AclResource {
   attributes?: Record<string, unknown>;
 }
 
+export interface AclResourceRef {
+  type: string;
+  id?: string;
+}
+
 export interface AclRequestContext {
   method?: string;
   path?: string;
@@ -41,4 +46,22 @@ export interface AclRule {
 
 export interface AclEngine {
   can(context: AclContext): Promise<AclDecision>;
+}
+
+export interface AclResourceLoaderContext {
+  subject?: AclSubject;
+  action: string;
+  ref: AclResourceRef;
+  request?: AclRequestContext;
+  metadata?: Record<string, unknown>;
+  now: Date;
+}
+
+export interface AclResourceLoader {
+  type: string;
+  load(context: AclResourceLoaderContext): Promise<AclResource | null> | AclResource | null;
+}
+
+export interface AclResourceResolver {
+  resolve(context: AclResourceLoaderContext): Promise<AclResource | null>;
 }

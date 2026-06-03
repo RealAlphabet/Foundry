@@ -1,4 +1,5 @@
 import type { FoundryObservability } from "../observability.js";
+import type { AclEngine, AclResourceResolver } from "foundry-acl";
 import type { PolicyEngine, PolicySet } from "foundry-policy";
 import type {
   BlockedResult,
@@ -9,6 +10,7 @@ import type {
 
 export type ActionName = string & {};
 export type ActionTransactionMode = "required" | "optional" | "none";
+export type ActionAclMode = "required" | "optional" | "none";
 
 export interface ActionContext {
   action?: ActionName;
@@ -97,6 +99,7 @@ export interface ActionDefinition {
   transaction?: ActionTransactionMode;
   transactionManager?: ActionTransactionManager;
   policies?: PolicySet;
+  acl?: ActionAclMode;
   checks?: ActionCheck[];
   hooks?: ActionHooks;
   security?: boolean;
@@ -107,6 +110,7 @@ export interface ActionRunOptions {
   transaction?: ActionTransactionMode;
   transactionManager?: ActionTransactionManager;
   policies?: PolicySet;
+  acl?: ActionAclMode;
   checks?: ActionCheck[];
   hooks?: ActionHooks;
   security?: boolean;
@@ -117,9 +121,15 @@ export interface ActionPipelineOptions {
   observability?: FoundryObservability;
   security?: ActionSecurityPort;
   policies?: PolicyEngine;
+  acl?: ActionAclPipelinePort;
   transactionManager?: ActionTransactionManager;
   definitions?: ActionDefinition[];
   hooks?: ActionHooks;
+}
+
+export interface ActionAclPipelinePort {
+  engine: AclEngine;
+  resources?: AclResourceResolver;
 }
 
 export interface ActionRunner {

@@ -131,4 +131,6 @@ Storage doit rester reutilisable. Les invariants protegent l'integrite du module
 7. Fait: migrer le registry Business vers `foundry-policy`.
 8. Fait: creer le squelette `foundry-acl` separe.
 9. Fait: migrer les types BusinessPolicyRef/BusinessPolicySet vers des aliases directs de `foundry-policy`.
-10. A faire: specifier le chargement de ressources ACL avant branchement dans l'ActionPipeline.
+10. Fait: specifier le chargement de ressources ACL avant branchement dans l'ActionPipeline.
+11. Fait: brancher `foundry-acl` dans l'ActionPipeline via `acl: "required" | "optional" | "none"`.
+12. A faire: fournir des loaders ACL standards Storage.

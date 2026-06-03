@@ -1,10 +1,13 @@
 import { createNoopObservability, type FoundryObservability } from "../observability.js";
+import type { AclContext, AclDecision, AclResource, AclSubject } from "foundry-acl";
 import type { PolicyContext, PolicyEngine, PolicyEvaluationResult, PolicySet } from "foundry-policy";
 import type {
   ActionCheck,
   ActionContext,
   ActionDefinition,
   ActionHooks,
+  ActionAclMode,
+  ActionAclPipelinePort,
   ActionInterruption,
   ActionName,
   ActionPipelineOptions,
@@ -32,6 +35,7 @@ export class ActionPipeline implements ActionRunner {
   private readonly observability: FoundryObservability;
   private readonly security?: ActionSecurityPort;
   private readonly policies?: PolicyEngine;
+  private readonly acl?: ActionAclPipelinePort;
   private readonly transactionManager?: ActionTransactionManager;
   private readonly globalHooks?: ActionHooks;
 
@@ -39,6 +43,7 @@ export class ActionPipeline implements ActionRunner {
     this.observability = options.observability ?? createNoopObservability();
     this.security = options.security;
     this.policies = options.policies;
+    this.acl = options.acl;
     this.transactionManager = options.transactionManager;
     this.globalHooks = options.hooks;
     for (const definition of options.definitions ?? []) {
@@ -67,6 +72,7 @@ export class ActionPipeline implements ActionRunner {
       options.transactionManager ?? definition?.transactionManager ?? this.transactionManager;
     const useSecurity = options.security ?? definition?.security ?? true;
     const policySet = mergePolicySets(definition?.policies, options.policies);
+    const aclMode = options.acl ?? definition?.acl ?? "none";
     const checks = [...(definition?.checks ?? []), ...(options.checks ?? [])];
     const consumeFlowOnSuccess = options.consumeFlowOnSuccess ?? definition?.consumeFlowOnSuccess ?? false;
     const span = this.observability.tracer.startSpan("foundry.action.run", {
@@ -89,6 +95,13 @@ export class ActionPipeline implements ActionRunner {
         await this.recordInterruption(hooks, normalized, policyInterruption, started);
         span.end();
         return policyInterruption;
+      }
+
+      const aclInterruption = await this.evaluateAcl(aclMode, normalized);
+      if (aclInterruption) {
+        await this.recordInterruption(hooks, normalized, aclInterruption, started);
+        span.end();
+        return aclInterruption;
       }
 
       const checkInterruption = await this.evaluateChecks(checks, normalized);
@@ -158,6 +171,59 @@ export class ActionPipeline implements ActionRunner {
     if (!this.policies || !set?.refs.length) return null;
     const result = await this.policies.evaluate(set, toPolicyContext(context));
     return policyResultToInterruption(result);
+  }
+
+  private async evaluateAcl(
+    mode: ActionAclMode,
+    context: NormalizedActionContext
+  ): Promise<ActionInterruption | null> {
+    if (mode === "none") return null;
+    if (!this.acl) {
+      if (mode === "required") {
+        throw new ActionPipelineError("Action requires an ACL engine", "action_acl_engine_required");
+      }
+      return null;
+    }
+
+    const subject = toAclSubject(context);
+    if (!subject) {
+      return mode === "required"
+        ? { status: "blocked", reason: "acl_subject_required", message: "ACL subject is required" }
+        : null;
+    }
+
+    if (!context.target) {
+      return mode === "required"
+        ? { status: "blocked", reason: "acl_target_required", message: "ACL target is required" }
+        : null;
+    }
+
+    const resource = await this.resolveAclResource(context, subject);
+    if (!resource) {
+      return mode === "required"
+        ? { status: "blocked", reason: "acl_resource_not_found", message: "ACL resource could not be resolved" }
+        : null;
+    }
+
+    return aclDecisionToInterruption(await this.acl.engine.can(toAclContext(context, subject, resource)));
+  }
+
+  private async resolveAclResource(
+    context: NormalizedActionContext,
+    subject: AclSubject
+  ): Promise<AclResource | null> {
+    if (!context.target) return null;
+    if (!this.acl?.resources) {
+      return { type: context.target.type, id: context.target.id };
+    }
+    return this.acl.resources.resolve({
+      subject,
+      action: context.action,
+      ref: context.target,
+      request: toAclRequest(context),
+      metadata: context.metadata,
+      now: context.startedAt
+    });
   }
 
   private async evaluateChecks(
@@ -259,6 +325,46 @@ function policyResultToInterruption(result: PolicyEvaluationResult): ActionInter
     reason: result.reason,
     message: result.publicMessage ?? result.message,
     retryAfterSeconds: result.retryAfterSeconds
+  };
+}
+
+function toAclSubject(context: NormalizedActionContext): AclSubject | undefined {
+  if (context.userId) return { type: "user", id: context.userId };
+  if (context.actorId) return { type: "actor", id: context.actorId };
+  return undefined;
+}
+
+function toAclRequest(context: NormalizedActionContext): AclContext["request"] {
+  return {
+    method: context.request?.method,
+    path: context.request?.path,
+    route: context.request?.route,
+    ipAddress: context.ipAddress,
+    userAgent: context.userAgent
+  };
+}
+
+function toAclContext(
+  context: NormalizedActionContext,
+  subject: AclSubject,
+  resource: AclResource
+): AclContext {
+  return {
+    subject,
+    action: context.action,
+    resource,
+    request: toAclRequest(context),
+    metadata: context.metadata,
+    now: context.startedAt
+  };
+}
+
+function aclDecisionToInterruption(decision: AclDecision): ActionInterruption | null {
+  if (decision.allowed) return null;
+  return {
+    status: "blocked",
+    reason: decision.reason,
+    message: decision.publicMessage
   };
 }
 

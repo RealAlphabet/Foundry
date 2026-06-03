@@ -1,4 +1,13 @@
-import type { AclContext, AclDecision, AclEngine, AclRule } from "./types.js";
+import type {
+  AclContext,
+  AclDecision,
+  AclEngine,
+  AclResource,
+  AclResourceLoader,
+  AclResourceLoaderContext,
+  AclResourceResolver,
+  AclRule
+} from "./types.js";
 
 export class AclRuleRegistry implements AclEngine {
   private readonly rules = new Map<string, AclRule>();
@@ -38,4 +47,29 @@ export class AclRegistryError extends Error {
 
 export function defineAclRule(rule: AclRule): AclRule {
   return rule;
+}
+
+export class AclResourceLoaderRegistry implements AclResourceResolver {
+  private readonly loaders = new Map<string, AclResourceLoader>();
+
+  constructor(loaders: AclResourceLoader[] = []) {
+    for (const loader of loaders) {
+      this.register(loader);
+    }
+  }
+
+  register(loader: AclResourceLoader): void {
+    if (this.loaders.has(loader.type)) {
+      throw new AclRegistryError(`ACL resource loader already registered: ${loader.type}`, "acl_resource_loader_already_registered");
+    }
+    this.loaders.set(loader.type, loader);
+  }
+
+  async resolve(context: AclResourceLoaderContext): Promise<AclResource | null> {
+    return (await this.loaders.get(context.ref.type)?.load(context)) ?? null;
+  }
+}
+
+export function defineAclResourceLoader(loader: AclResourceLoader): AclResourceLoader {
+  return loader;
 }

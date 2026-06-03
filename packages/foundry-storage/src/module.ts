@@ -1,5 +1,6 @@
 import type {
   ActionDefinition,
+  ActionAclMode,
   ActionCheck,
   ActionHooks,
   AuthenticationService,
@@ -20,6 +21,7 @@ import { SQLiteStoragePersistence, type SQLiteStorageOptions } from "./infrastru
 
 export interface StorageActionOptions {
   policies?: PolicySet;
+  acl?: ActionAclMode;
   checks?: ActionCheck[];
   hooks?: ActionHooks;
 }
@@ -193,6 +195,7 @@ function registerStorageActions(
       transaction: "required",
       transactionManager: repositories.transactions,
       policies: overrides[name]?.policies,
+      acl: overrides[name]?.acl,
       checks: overrides[name]?.checks,
       hooks: overrides[name]?.hooks
     });
@@ -202,6 +205,7 @@ function registerStorageActions(
       name,
       transaction: "none",
       policies: overrides[name]?.policies,
+      acl: overrides[name]?.acl,
       checks: overrides[name]?.checks,
       hooks: overrides[name]?.hooks
     });

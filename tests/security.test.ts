@@ -14,7 +14,7 @@ import {
 } from "../src/index.js";
 import { FlowConcurrencyCheck } from "../src/core/security/flow-concurrency.js";
 import { MemoryRateLimitStore } from "../src/infrastructure/security/memory-rate-limit-store.js";
-import { AclRuleRegistry, defineAclRule } from "../packages/foundry-acl/src/index.js";
+import { AclResourceLoaderRegistry, AclRuleRegistry, defineAclResourceLoader, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 
 test("action pipeline returns challenges without running the handler", async () => {
@@ -213,6 +213,67 @@ test("acl registry denies when a matching rule rejects access", async () => {
     allowed: false,
     reason: "storage_object_delete_forbidden"
   });
+});
+
+test("action pipeline loads ACL resources and blocks before running the handler", async () => {
+  const events: string[] = [];
+  const resources = new AclResourceLoaderRegistry([
+    defineAclResourceLoader({
+      type: "storage.object",
+      load(ctx) {
+        events.push(`load:${ctx.ref.id}:${ctx.subject?.id}`);
+        return {
+          type: ctx.ref.type,
+          id: ctx.ref.id,
+          owner: { type: "user", id: "user-2" },
+          attributes: { bucketId: "bucket-1" }
+        };
+      }
+    })
+  ]);
+  const acl = new AclRuleRegistry([
+    defineAclRule({
+      name: "storage.object.owner-can-delete",
+      evaluate(ctx) {
+        events.push(`acl:${ctx.resource.id}:${ctx.resource.owner?.id}`);
+        return ctx.resource.owner?.id === ctx.subject.id
+          ? { allowed: true }
+          : { allowed: false, reason: "storage_object_delete_forbidden", publicMessage: "You cannot delete this object" };
+      }
+    })
+  ]);
+  const pipeline = new ActionPipeline({
+    acl: { engine: acl, resources }
+  });
+  pipeline.register({ name: "storage.object.delete", acl: "required" });
+
+  const result = await pipeline.run(
+    "storage.object.delete",
+    { userId: "user-1", target: { type: "storage.object", id: "object-1" } },
+    () => {
+      events.push("handler");
+      return "deleted";
+    }
+  );
+
+  assert.deepEqual(events, ["load:object-1:user-1", "acl:object-1:user-2"]);
+  assert.deepEqual(result, {
+    status: "blocked",
+    reason: "storage_object_delete_forbidden",
+    message: "You cannot delete this object"
+  });
+});
+
+test("action pipeline fails required ACL without an ACL engine", async () => {
+  const pipeline = new ActionPipeline();
+  pipeline.register({ name: "storage.object.delete", acl: "required" });
+
+  await assert.rejects(
+    () => pipeline.run("storage.object.delete", { userId: "user-1", target: { type: "storage.object", id: "object-1" } }, () => "deleted"),
+    (error) =>
+      error instanceof ActionPipelineError &&
+      error.code === "action_acl_engine_required"
+  );
 });
 
 test("action pipeline resolves transaction managers per action before global", async () => {
