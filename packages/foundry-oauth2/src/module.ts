@@ -2,7 +2,7 @@ import type {
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
-import type { AuthenticationService, SessionIssuer } from "foundry-auth";
+import type { SessionIssuer } from "foundry-auth";
 import { AesGcmSecretCipher } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { DataStore } from "foundry-data";
@@ -89,11 +89,10 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
     },
     actions: createOAuth2ActionDefinitions(options.actions ?? oauth2ActionOptionsFromPolicies(options.actionPolicies)),
     register(runtime: FoundryRuntime) {
-      const auth = runtime.services.auth as AuthenticationService | undefined;
       const sessionIssuer = runtime.services.sessionIssuer as SessionIssuer | undefined;
       const events = runtime.services.events as EventBus | undefined;
-      if (!auth || !events || !sessionIssuer) {
-        throw new Error("Foundry OAuth2 requires auth, sessionIssuer and events services");
+      if (!events || !sessionIssuer) {
+        throw new Error("Foundry OAuth2 requires sessionIssuer and events services");
       }
       const repositories = createOAuth2Repositories(options, runtime);
 
@@ -124,12 +123,31 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
       runtime.repositories.oauthConnections = repositories.connections;
 
       if (options.routes?.enabled !== false) {
-        runtime.mount(options.mountPath ?? "/oauth2", createOAuth2Routes({ auth, oauth, actions: runtime.actions }));
+        runtime.mount(options.mountPath ?? "/oauth2", createOAuth2Routes({
+          authGuard: requireHttpAuthGuard(runtime),
+          subjectResolver: requireHttpSubjectResolver(runtime),
+          oauth,
+          actions: runtime.actions
+        }));
       }
     }
   };
 
   return module;
+}
+
+function requireHttpAuthGuard(runtime: FoundryRuntime) {
+  if (!runtime.http.authGuard) {
+    throw new Error("Foundry OAuth2 routes require runtime.http.authGuard");
+  }
+  return runtime.http.authGuard;
+}
+
+function requireHttpSubjectResolver(runtime: FoundryRuntime) {
+  if (!runtime.http.subjectResolver) {
+    throw new Error("Foundry OAuth2 routes require runtime.http.subjectResolver");
+  }
+  return runtime.http.subjectResolver;
 }
 
 function createOAuth2Repositories(options: OAuth2ModuleOptions, runtime: FoundryRuntime): OAuth2ModuleRepositories {

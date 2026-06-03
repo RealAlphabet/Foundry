@@ -1,6 +1,5 @@
 import type { FoundryModule, FoundryRuntime } from "foundation-core";
 import type { ActionTransactionManager } from "foundation-core";
-import type { AuthenticationService } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
 import type { BusinessActionOptionsMap, BusinessActionPolicyMap } from "./core/actions.js";
@@ -40,10 +39,9 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
     actions: createBusinessActionDefinitions(options.actions ?? businessActionOptionsFromPolicies(options.actionPolicies)),
     governance: { resources: businessGovernanceResources },
     register(runtime: FoundryRuntime) {
-      const auth = runtime.services.auth as AuthenticationService | undefined;
       const events = runtime.services.events as EventBus | undefined;
-      if (!auth || !events) {
-        throw new Error("Foundry Business requires auth and events services in the Foundry runtime");
+      if (!events) {
+        throw new Error("Foundry Business requires an events service in the Foundry runtime");
       }
 
       const repositories = instrumentRepositories(
@@ -64,7 +62,8 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
       runtime.mount(
         options.mountPath ?? "/business",
         createBusinessRoutes({
-          auth,
+          authGuard: requireHttpAuthGuard(runtime),
+          subjectResolver: requireHttpSubjectResolver(runtime),
           services,
           actions: runtime.actions,
           transactionManager: toActionTransactionManager(repositories.transactions)
@@ -90,6 +89,20 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
   };
 
   return module;
+}
+
+function requireHttpAuthGuard(runtime: FoundryRuntime) {
+  if (!runtime.http.authGuard) {
+    throw new Error("Foundry Business routes require runtime.http.authGuard");
+  }
+  return runtime.http.authGuard;
+}
+
+function requireHttpSubjectResolver(runtime: FoundryRuntime) {
+  if (!runtime.http.subjectResolver) {
+    throw new Error("Foundry Business routes require runtime.http.subjectResolver");
+  }
+  return runtime.http.subjectResolver;
 }
 
 function toActionTransactionManager(transactions: BusinessTransactionManager): ActionTransactionManager {

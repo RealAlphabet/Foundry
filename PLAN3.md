@@ -1,247 +1,230 @@
-# PLAN3 - Governance, Admin Et Privacy
+# PLAN3 - Suite Foundry : Admin, Privacy Et Gouvernance
 
 ## Objectif
 
-Definir un socle declaratif de gouvernance des ressources pour que `foundry-admin`, et plus tard `foundry-privacy`, puissent exploiter les donnees des modules sans devenir fortement couples aux modules et sans forcer chaque module a maintenir une API admin specifique.
+Ce fichier devient le plan restant consolide.
 
-Principe :
+Les chantiers deja termines ont ete retires :
 
-```txt
-les modules declarent
-le runtime enregistre
-admin/privacy exploitent
-```
+- Core est redevenu un kernel pur.
+- Les routes admin hardcodees des modules ont ete supprimees.
+- Les actions sensibles passent par `ActionPipeline`.
+- OAuth2 utilise `SubjectReference` pour les connexions externes.
+- `foundry-governance` existe et est expose via `runtime.governance`.
+- Auth, OAuth2, Business et Storage declarent leurs premiers descriptors Governance.
 
-Les modules ne doivent pas exposer de routes admin. Ils declarent la gouvernance de leurs ressources : champs, droits de mutation, relations subject, transitions, retention, privacy, metrics et read models.
+Le prochain objectif est de construire les consommateurs de ces descriptors, sans recoupler les modules entre eux.
 
-## Priorite 1 - Refactor OAuth2 Vers SubjectReference
-
-OAuth2 doit remplacer `userId` par `subject` la ou une connexion externe est liee a un acteur.
-
-Etat cible :
-
-```ts
-OAuthConnection {
-  id: string;
-  subject: SubjectReference;
-  providerKey: string;
-  providerType: string;
-  providerUserId: string;
-  loginEnabled: boolean;
-  scopes: string[];
-  createdAt: string;
-}
-```
-
-Regles :
-
-- `providerKey + providerUserId` reste unique.
-- Une connexion externe appartient a un `SubjectReference`, pas forcement a un user technique.
-- Les routes Identity continuent a deriver `{ type: "user", id: req.user.id }`.
-- Les policies OAuth2 utilisent `subject`.
-- Les repositories stockent `subject_type`, `subject_id`.
-- Les anciens noms `listByUserId`, `enableLogin(userId, ...)`, `disconnect(userId, ...)` deviennent des APIs subject-based.
-
-Tests attendus :
-
-- connecter un compte OAuth2 a `{ type: "user", id }` ;
-- refuser le meme compte provider pour un autre subject sur le meme `providerKey` ;
-- autoriser le meme `providerUserId` sur deux `providerKey` differents ;
-- verifier que les routes HTTP continuent a fonctionner pour un user authentifie ;
-- verifier qu'aucun type OAuth2 public n'expose `userId` sauf contexte Auth strictement necessaire.
-
-## Priorite 2 - Creer Le Contrat Governance
-
-Creer un package ou contrat transverse, provisoirement :
-
-```txt
-packages/foundry-governance
-```
-
-ou, si on veut limiter les packages au debut, un contrat exporte par Core sans logique metier.
-
-Contrats cibles :
-
-```ts
-GovernanceResourceDescriptor
-GovernanceFieldDescriptor
-GovernanceMutationDescriptor
-GovernanceTransitionDescriptor
-GovernancePrivacyDescriptor
-GovernanceMetricDescriptor
-GovernanceReadModelDescriptor
-```
-
-Le contrat doit permettre a un module de declarer :
-
-- les ressources connues ;
-- leur source data ;
-- les champs lisibles ;
-- les champs modifiables ;
-- les champs PII ;
-- les references subject ;
-- les mutations directes autorisees ;
-- les transitions metier disponibles ;
-- les read models exposables ;
-- les metrics exposables ;
-- les comportements export/anonymize/delete/retain.
-
-## Priorite 3 - Data-Informed, Pas Data-Only
-
-`foundry-data` fournit l'inventaire technique.
-
-Un module fournit la gouvernance.
-
-Admin ne doit jamais deduire automatiquement qu'une entite est librement editable parce qu'elle existe dans `foundry-data`.
-
-Cas simples :
-
-```ts
-mutation: {
-  type: "data.patch",
-  allowedFields: ["displayName", "metadata"]
-}
-```
-
-Cas sensibles :
-
-```ts
-mutation: {
-  type: "runtime.action",
-  action: "business.subscription.cancel_at_period_end"
-}
-```
-
-Regle :
-
-- CRUD declaratif uniquement pour les champs explicitement autorises.
-- Action runtime obligatoire pour toute mutation avec invariant metier fort.
-- Ledger, sessions, provider identities, subscriptions et gift cards ne doivent pas etre mutables en data patch libre.
-
-## Priorite 4 - Declarer Les Ressources Par Module
-
-Chaque module declare ses descriptors dans son manifeste ou dans une extension runtime :
-
-```ts
-extensions: {
-  governance: {
-    resources: [...]
-  }
-}
-```
-
-Ressources initiales a declarer :
-
-- Auth : `auth.user`, `auth.session`, `auth.passkey`, `auth.totp_secret`, `auth.backup_code`.
-- OAuth2 : `oauth2.connection`, `oauth2.authorization_flow`.
-- Business : currencies, wallets, ledger transactions, inventory, entitlements, products, plans, subscriptions, coupons, gift cards, purchases, quotes.
-- Storage : buckets, objects, upload sessions.
-
-Les descriptors doivent separer :
-
-- affichage admin ;
-- mutation autorisee ;
-- privacy/RGPD ;
-- transitions ;
-- metrics/read models.
-
-## Priorite 5 - Privacy Et Subject Dependencies
-
-Chaque ressource contenant un `SubjectReference` doit declarer son comportement privacy.
-
-Exemple :
-
-```ts
-privacy: {
-  subjectRefs: [
-    {
-      field: "subject",
-      onExport: "include",
-      onAnonymize: "replace_with_tombstone",
-      onDelete: "retain"
-    }
-  ],
-  piiFields: ["email", "displayName"],
-  retention: {
-    reason: "accounting_integrity",
-    minimumDays: 3650
-  }
-}
-```
-
-Comportements supportes :
-
-- `include`
-- `exclude`
-- `delete`
-- `retain`
-- `anonymize`
-- `replace_with_tombstone`
-- `cancel_then_retain`
-- `delete_or_reassign`
-- `manual_review_required`
-
-Objectifs :
-
-- export RGPD multi-modules ;
-- anonymisation multi-modules ;
-- suppression controlee ;
-- rapport de dependances subject ;
-- justification de retention ;
-- blocage explicite quand suppression impossible.
-
-## Priorite 6 - Foundry Admin Consommera Governance
-
-`foundry-admin` ne doit pas dependre fortement des modules.
-
-Il consommera :
-
-- governance resource descriptors ;
-- action pipeline ;
-- policy/ACL ;
-- data runtime ;
-- observability ;
-- events/outbox.
-
-Admin generera plus tard :
-
-- routes admin ;
-- formulaires ;
-- listes ;
-- detail pages ;
-- transitions ;
-- dashboards ;
-- exports ;
-- operations auditables.
-
-Aucune route admin ne doit etre codee dans Auth, OAuth2, Business ou Storage.
-
-## Priorite 7 - Tests Architecture
-
-Ajouter des tests qui interdisent :
-
-- `userId` public dans OAuth2 connection hors Auth compatibility temporaire ;
-- routes admin dans les modules ;
-- mutation admin non declaree ;
-- descriptor governance sans privacy pour une ressource contenant `SubjectReference` ;
-- descriptor `data.patch` sur un champ non autorise ;
-- transition qui ne passe ni par `data.patch` explicite, ni par `runtime.action`.
-
-## Decisions Verrouillees
+## Principes Verrouilles
 
 - Admin est un consommateur de descriptors, pas le proprietaire des ressources.
 - Les modules declarent la gouvernance, pas des routes admin.
-- Data expose la structure, pas les droits metier.
-- Les transitions metier vivent dans les descriptors de gouvernance du module proprietaire.
-- OAuth2 doit passer en `SubjectReference` avant de stabiliser les descriptors Admin/Privacy.
+- `foundry-data` expose la structure technique, pas les droits metier.
+- `foundry-governance` expose les droits de lecture, mutation, transitions, privacy, metrics et read models.
+- Les transitions metier vivent dans les descriptors du module proprietaire.
+- Toute mutation sensible doit passer par `runtime.actions`.
+- Core ne doit pas connaitre Auth, OAuth2, Business, Storage, Identity, Admin ou Privacy.
+- Les modules metier ne doivent pas coder de routes admin.
 
-## Etat D'Implementation
+## Priorite 1 - Foundry Admin
 
-- `foundry-oauth2` utilise maintenant `SubjectReference` pour les connexions externes persistantes.
-- Les routes Identity continuent a deriver `{ type: "user", id: req.user.id }`.
-- `foundry-governance` existe comme package transverse dedie.
-- `createFoundryKernel` expose `runtime.governance`.
-- `FoundryModuleRegistry` enregistre les descriptors Governance avant `module.register(runtime)`.
-- Auth, OAuth2, Business et Storage declarent leurs premieres ressources Governance.
-- Les ressources comptables Business restent readonly ; les subscriptions exposent des transitions runtime action.
-- Storage ne declare aucune route admin ; les futures routes admin devront consommer Governance.
+Creer plus tard :
+
+```txt
+packages/foundry-admin
+```
+
+Admin devra consommer :
+
+- `runtime.governance`;
+- `runtime.data`;
+- `runtime.actions`;
+- `foundry-policy`;
+- `foundry-acl`;
+- `runtime.observability`;
+- events/outbox.
+
+Admin ne doit pas dependre fortement des modules metier.
+
+Il devra generer ou exposer de maniere generique :
+
+- listes de ressources;
+- details de ressources;
+- mutations `data.patch` limitees aux champs declares;
+- transitions `runtime.action`;
+- read models;
+- metrics;
+- exports;
+- operations auditables.
+
+### Regles Admin
+
+- Une entite `foundry-data` n'est jamais editable par defaut.
+- Une ressource sans descriptor Governance n'est pas administrable.
+- Une mutation `data.patch` ne peut toucher que `allowedFields`.
+- Une transition doit passer par `runtime.action` ou une mutation explicite.
+- Les policies, ACL, checks et hooks doivent etre appliques via `ActionPipeline`.
+- Les routes Admin seront dans `foundry-admin`, jamais dans Auth, OAuth2, Business ou Storage.
+
+### Questions A Stabiliser Avant Implementation
+
+- Format exact des routes Admin generiques.
+- Comment passer le subject admin et le contexte d'audit.
+- Comment exposer les schemas de formulaire sans supposer une UI precise.
+- Comment paginer les ressources de facon uniforme via `foundry-data`.
+- Comment afficher les transitions disponibles selon l'etat courant et les policies.
+
+## Priorite 2 - Foundry Privacy / RGPD
+
+Creer plus tard :
+
+```txt
+packages/foundry-privacy
+```
+
+Privacy devra exploiter les descriptors `privacy` pour produire :
+
+- export des donnees d'un subject;
+- rapport de dependances multi-modules;
+- anonymisation;
+- suppression controlee;
+- retention justifiee;
+- blocage explicite quand une ressource exige `manual_review_required`.
+
+### Operations Cibles
+
+```ts
+privacy.exportSubject(subject)
+privacy.planDeleteSubject(subject)
+privacy.anonymizeSubject(subject)
+privacy.deleteSubject(subject)
+```
+
+### Regles Privacy
+
+- Toute ressource avec `subjectRef: true` doit declarer `privacy.subjectRefs`.
+- `delete` supprime quand le module le permet.
+- `retain` conserve avec justification.
+- `replace_with_tombstone` garde l'integrite referentielle sans PII.
+- `cancel_then_retain` annule l'etat actif puis conserve l'historique.
+- `delete_or_reassign` demande une strategie explicite.
+- `manual_review_required` bloque l'automatisation.
+
+## Priorite 3 - Durcir Les Descriptors Governance
+
+Les descriptors actuels sont une premiere base saine. Il faut maintenant les rendre plus precis.
+
+Chantiers :
+
+- verifier chaque champ `read`;
+- verifier chaque champ `update`;
+- marquer toutes les PII;
+- marquer les champs chiffres ou secrets;
+- separer clairement read models et ressources persistantes;
+- enrichir les metrics utiles;
+- definir les transitions disponibles par etat;
+- documenter les invariants metier associes aux transitions.
+
+Ressources a revoir en priorite :
+
+- `auth.user`;
+- `auth.session`;
+- `oauth2.connection`;
+- `business.subscription`;
+- `business.ledger.transaction`;
+- `business.gift_card`;
+- `storage.object`.
+
+## Priorite 4 - Contrat Admin/Data/Governance
+
+Stabiliser le contrat entre :
+
+```txt
+foundry-data
+foundry-governance
+foundry-admin
+foundry-privacy
+```
+
+Questions techniques :
+
+- comment convertir un descriptor `source: data.entity` en liste paginee;
+- comment appliquer un `data.patch` avec validation stricte;
+- comment brancher ACL/policies sur une mutation admin generique;
+- comment exposer les erreurs typiquement admin : forbidden, readonly, invalid field, transition unavailable;
+- comment journaliser toute operation admin;
+- comment integrer outbox/events aux operations admin.
+
+Objectif : Admin doit pouvoir etre generique sans devenir dangereux.
+
+## Priorite 5 - Extraire Notifications Du Core
+
+Creer plus tard :
+
+```txt
+packages/foundry-notifications
+```
+
+Le futur package portera :
+
+- types notification;
+- repository notification;
+- service notification;
+- events notification;
+- transports email/webhook/in-app sous forme d'adapters.
+
+Core devra conserver seulement les contrats evenementiels necessaires au runtime.
+
+Cette extraction est moins urgente que Admin/Privacy, mais elle reste importante pour garder Core minimal.
+
+## Priorite 6 - Outbox Globale
+
+Stabiliser un runtime outbox global utilisable par tous les modules.
+
+Chantiers :
+
+- contrat outbox commun deja initie;
+- adapters par store;
+- worker partage;
+- retry/backoff;
+- dead-letter;
+- diagnostics globaux;
+- correlation avec observability;
+- garantie transactionnelle quand le store le supporte.
+
+Les modules peuvent garder leur outbox interne tant que le contrat global n'est pas assez stable.
+
+## Priorite 7 - Tests De Gouvernance Et Architecture
+
+Tests a ajouter progressivement :
+
+- Admin refuse une ressource sans descriptor Governance.
+- Admin refuse un patch sur un champ non declare.
+- Admin execute une transition via `runtime.actions`.
+- Admin applique policies/ACL/checks avant mutation.
+- Privacy produit un plan multi-modules pour un subject.
+- Privacy bloque sur `manual_review_required`.
+- Privacy respecte `retain`, `delete`, `replace_with_tombstone`, `cancel_then_retain`.
+- Les modules ne contiennent aucune route admin.
+- Core n'importe aucun module metier.
+- Les packages transverses n'importent aucun module metier.
+
+Validation generale :
+
+```txt
+npm.cmd run typecheck
+npm.cmd test
+```
+
+## Ordre Recommande
+
+1. Specifier le contrat minimal de `foundry-admin`.
+2. Implementer un `foundry-admin` serveur sans UI, uniquement API generique.
+3. Brancher lecture paginee via `runtime.data` + `runtime.governance`.
+4. Brancher mutations `data.patch` avec allowed fields.
+5. Brancher transitions `runtime.action`.
+6. Ajouter audit/event/outbox pour chaque operation admin.
+7. Specifier `foundry-privacy`.
+8. Implementer export et plan de suppression subject.
+9. Extraire notifications du Core.
+10. Stabiliser outbox globale.

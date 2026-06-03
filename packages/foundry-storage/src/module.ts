@@ -6,7 +6,6 @@ import type {
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
-import type { AuthenticationService } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
 import type { PolicySet } from "foundry-policy";
@@ -98,11 +97,6 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
       metrics: ["foundry.repository.query.duration_ms", "foundry.repository.query.errors"]
     },
     register(runtime: FoundryRuntime) {
-      const auth = runtime.services.auth as AuthenticationService | undefined;
-      if (!auth) {
-        throw new Error("Foundry Storage requires an auth service in the Foundry runtime");
-      }
-
       const mountPath = options.mountPath ?? "/storage";
       const provider = options.provider ?? new LocalStorageProvider({
         rootPath: options.local?.rootPath ?? ".foundry-storage",
@@ -121,7 +115,12 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
       runtime.repositories.storage = repositories;
 
       if (options.routes?.enabled !== false) {
-        runtime.mount(mountPath, createStorageRoutes({ auth, actions: runtime.actions, services }));
+        runtime.mount(mountPath, createStorageRoutes({
+          authGuard: requireHttpAuthGuard(runtime),
+          subjectResolver: requireHttpSubjectResolver(runtime),
+          actions: runtime.actions,
+          services
+        }));
         if (hasLocalRouter(provider)) {
           runtime.mount(`${mountPath}/_local`, provider.createRouter());
         }
@@ -144,6 +143,20 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
   };
 
   return module;
+}
+
+function requireHttpAuthGuard(runtime: FoundryRuntime) {
+  if (!runtime.http.authGuard) {
+    throw new Error("Foundry Storage routes require runtime.http.authGuard");
+  }
+  return runtime.http.authGuard;
+}
+
+function requireHttpSubjectResolver(runtime: FoundryRuntime) {
+  if (!runtime.http.subjectResolver) {
+    throw new Error("Foundry Storage routes require runtime.http.subjectResolver");
+  }
+  return runtime.http.subjectResolver;
 }
 
 function createStorageActionDefinitions(

@@ -101,6 +101,7 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
     lifecycle,
     observability,
     governance,
+    http: {},
     actions,
     data: dataRuntime,
     services: {

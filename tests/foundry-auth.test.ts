@@ -15,6 +15,7 @@ function setupRuntime() {
     app: {} as FoundryRuntime["app"],
     observability,
     governance,
+    http: {},
     actions,
     data,
     services: {},

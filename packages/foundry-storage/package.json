@@ -8,7 +8,6 @@
   "dependencies": {
     "express": "^4.21.2",
     "foundry-acl": "file:../foundry-acl",
-    "foundry-auth": "file:../foundry-auth",
     "foundry-data": "file:../foundry-data",
     "foundry-governance": "file:../foundry-governance",
     "foundry-policy": "file:../foundry-policy",

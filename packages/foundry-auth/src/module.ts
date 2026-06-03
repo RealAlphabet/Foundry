@@ -68,6 +68,7 @@ import {
   createDataAuthRepositories,
   type DataAuthRepositories
 } from "./infrastructure/data/index.js";
+import { requireAuth } from "./api/middlewares.js";
 
 export interface AuthModuleOptions {
   data?: DataStore;
@@ -208,6 +209,20 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
       runtime.services.authMethods = services.methods;
       runtime.services.security = services.security;
       runtime.services.events = services.events;
+      runtime.http.authGuard = requireAuth(services.auth);
+      runtime.http.subjectResolver = (req) => {
+        if (!req.user?.id) {
+          throw new Error("Authenticated request is missing a user");
+        }
+        return {
+          subject: { type: "user", id: req.user.id },
+          actor: { type: "user", id: req.user.id },
+          actorId: req.user.id,
+          sessionId: req.session?.id,
+          subjectKey: `user:${req.user.id}`,
+          metadata: { userId: req.user.id }
+        };
+      };
 
       runtime.repositories.users = repositories.users;
       runtime.repositories.credentials = repositories.credentials;

@@ -6,6 +6,7 @@ import type { PolicyDefinition } from "foundry-policy";
 import type { DiagnosticsProvider, FoundryObservability, HealthCheck } from "foundry-observability";
 import type { DataStore } from "foundry-data";
 import type { GovernanceRegistryPort, GovernanceResourceDescriptor } from "foundry-governance";
+import type { FoundryHttpRuntime } from "./http/index.js";
 
 export interface FoundryRuntime {
   app: Express;
@@ -13,6 +14,7 @@ export interface FoundryRuntime {
   lifecycle: FoundryRuntimeLifecycle;
   observability: FoundryObservability;
   governance: GovernanceRegistryPort;
+  http: FoundryHttpRuntime;
   actions: ActionRunner;
   data?: FoundryRuntimeDataPort;
   services: Record<string, unknown>;

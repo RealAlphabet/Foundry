@@ -1,17 +1,19 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
-import { requireAuth, type AuthenticationService } from "foundry-auth";
 import {
-  type ActionContext,
-  type ActionInterruption,
-  type ActionRunner
+  createAnonymousHttpActionContext,
+  createHttpActionContext,
+  requireHttpSubject,
+  sendActionInterruption,
+  type ActionRunner,
+  type HttpSubjectResolver
 } from "foundation-core";
 import { oauth2ActionNames, type OAuth2ActionName } from "./actions.js";
 import type { OAuthService } from "./core/index.js";
-import type { SubjectReference } from "foundry-governance";
 
 export interface OAuth2RoutesOptions {
-  auth: AuthenticationService;
+  authGuard: RequestHandler;
+  subjectResolver: HttpSubjectResolver;
   oauth: OAuthService;
   actions: ActionRunner;
 }
@@ -29,14 +31,15 @@ const callbackSchema = z.object({
 
 export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
   const router = Router();
-  const authenticated = requireAuth(options.auth);
+  const authenticated = options.authGuard;
 
   router.get("/connections", authenticated, async (req, res, next) => {
     try {
+      const current = subject(req);
       const result = await options.actions.run(
         oauth2ActionNames.connectionUse,
-        actionContext(req, oauth2ActionNames.connectionUse, { type: "oauth2.connections" }),
-        () => options.oauth.connections.list(userSubject(req.user!.id))
+        actionContext(req, oauth2ActionNames.connectionUse, current, { type: "oauth2.connections" }),
+        () => options.oauth.connections.list(current.subject)
       );
       if (sendActionInterruption(res, result)) return;
       res.json({ connections: result });
@@ -48,10 +51,11 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
   router.delete("/connections/:id", authenticated, async (req, res, next) => {
     try {
       const connectionId = routeParam(req, "id");
+      const current = subject(req);
       const result = await options.actions.run(
         oauth2ActionNames.connectionDisconnect,
-        actionContext(req, oauth2ActionNames.connectionDisconnect, { type: "oauth2.connection", id: connectionId }),
-        () => options.oauth.connections.disconnect(userSubject(req.user!.id), connectionId)
+        actionContext(req, oauth2ActionNames.connectionDisconnect, current, { type: "oauth2.connection", id: connectionId }),
+        () => options.oauth.connections.disconnect(current.subject, connectionId)
       );
       if (sendActionInterruption(res, result)) return;
       res.status(204).end();
@@ -64,11 +68,13 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     try {
       const providerKey = routeParam(req, "providerKey");
       const query = authorizeSchema.parse(req.query);
+      const current = subject(req);
       const result = await options.actions.run(
         oauth2ActionNames.connectionStartLink,
         actionContext(
           req,
           oauth2ActionNames.connectionStartLink,
+          current,
           { type: "oauth2.provider", id: providerKey },
           { providerKey }
         ),
@@ -77,8 +83,8 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
             kind: "link",
             redirectUri: query.redirectUri,
             scopes: parseScopes(query.scopes),
-            actorId: req.user!.id,
-            subjectKey: `user:${req.user!.id}`
+            actorId: current.subject.id,
+            subjectKey: current.subjectKey ?? `${current.subject.type}:${current.subject.id}`
         })
       );
       if (sendActionInterruption(res, result)) return;
@@ -94,12 +100,7 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
       const query = authorizeSchema.parse(req.query);
       const result = await options.actions.run(
         oauth2ActionNames.loginStart,
-        anonymousActionContext(
-          req,
-          oauth2ActionNames.loginStart,
-          { type: "oauth2.provider", id: providerKey },
-          { providerKey }
-        ),
+        anonymousActionContext(req, oauth2ActionNames.loginStart, { type: "oauth2.provider", id: providerKey }, { providerKey }),
         () => options.oauth.startAuthorization({
             providerKey,
             kind: "login",
@@ -121,12 +122,7 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
       const body = callbackSchema.parse(req.body);
       const result = await options.actions.run(
         oauth2ActionNames.loginComplete,
-        anonymousActionContext(
-          req,
-          oauth2ActionNames.loginComplete,
-          { type: "oauth2.provider", id: providerKey },
-          { providerKey }
-        ),
+        anonymousActionContext(req, oauth2ActionNames.loginComplete, { type: "oauth2.provider", id: providerKey }, { providerKey }),
         () =>
           options.oauth.completeLoginFlow({
             providerKey,
@@ -150,17 +146,19 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     try {
       const providerKey = routeParam(req, "providerKey");
       const body = callbackSchema.parse(req.body);
+      const current = subject(req);
       const result = await options.actions.run(
         oauth2ActionNames.connectionCompleteLink,
         actionContext(
           req,
           oauth2ActionNames.connectionCompleteLink,
+          current,
           { type: "oauth2.provider", id: providerKey },
           { providerKey }
         ),
         () =>
           options.oauth.completeLinkFlow({
-            actorId: req.user!.id,
+            actorId: current.subject.id,
             providerKey,
             code: body.code,
             state: body.state,
@@ -175,27 +173,25 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
   });
 
   return router;
+
+  function subject(req: Request) {
+    return requireHttpSubject(req, options.subjectResolver);
+  }
 }
 
 function anonymousActionContext(
   req: Request,
   action: OAuth2ActionName,
-  target: ActionContext["target"],
+  target: Parameters<typeof createAnonymousHttpActionContext>[0]["target"],
   metadata: Record<string, unknown> = {}
-): ActionContext {
-  return {
+){
+  return createAnonymousHttpActionContext({
+    req,
     action,
     subjectKey: `${action}:ip:${req.ip}`,
-    ipAddress: req.ip,
-    userAgent: req.header("user-agent") ?? undefined,
     target,
-    request: {
-      method: req.method,
-      path: req.path,
-      route: typeof req.route?.path === "string" ? req.route.path : undefined
-    },
     metadata
-  };
+  });
 }
 
 function parseScopes(value: string | string[] | undefined): string[] | undefined {
@@ -206,48 +202,17 @@ function parseScopes(value: string | string[] | undefined): string[] | undefined
 function actionContext(
   req: Request,
   action: OAuth2ActionName,
-  target: ActionContext["target"],
+  subject: ReturnType<typeof requireHttpSubject>,
+  target: Parameters<typeof createHttpActionContext>[0]["target"],
   metadata: Record<string, unknown> = {}
-): ActionContext {
-  return {
+){
+  return createHttpActionContext({
+    req,
     action,
-    subject: { type: "user", id: req.user!.id },
-    actor: { type: "user", id: req.user!.id },
-    actorId: req.user!.id,
-    subjectKey: `user:${req.user!.id}`,
-    ipAddress: req.ip,
-    userAgent: req.header("user-agent") ?? undefined,
+    subject,
     target,
-    request: {
-      method: req.method,
-      path: req.path,
-      route: typeof req.route?.path === "string" ? req.route.path : undefined
-    },
-    metadata: {
-      ...metadata,
-      userId: req.user!.id,
-      sessionId: req.session?.id
-    }
-  };
-}
-
-function sendActionInterruption(res: Response, value: unknown): value is ActionInterruption {
-  if (!isActionInterruption(value)) return false;
-  if (value.status === "challenge_required") {
-    res.status(202).json(value);
-    return true;
-  }
-  res.status(value.reason === "rate_limited" ? 429 : 403).json(value);
-  return true;
-}
-
-function isActionInterruption(value: unknown): value is ActionInterruption {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    "status" in value &&
-    (value.status === "blocked" || value.status === "challenge_required")
-  );
+    metadata
+  });
 }
 
 function routeParam(req: Request, name: string): string {
@@ -256,8 +221,4 @@ function routeParam(req: Request, name: string): string {
     throw new Error(`Missing route parameter: ${name}`);
   }
   return value;
-}
-
-function userSubject(userId: string): SubjectReference {
-  return { type: "user", id: userId };
 }

@@ -39,6 +39,7 @@ function testRuntime(options: {
     },
     observability,
     governance,
+    http: {},
     actions,
     data: options.data,
     services: {},

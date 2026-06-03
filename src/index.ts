@@ -13,3 +13,4 @@ export * from "./core/types/notification.js";
 export * from "./foundation.js";
 export * from "./foundry-module.js";
 export * from "./foundry-module-registry.js";
+export * from "./http/index.js";

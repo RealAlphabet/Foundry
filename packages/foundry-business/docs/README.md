@@ -636,17 +636,15 @@ Foundry Business fournit `requireBusinessPolicy(...)` pour evaluer une policy su
 Exemple avec une policy standard :
 
 ```ts
-import { requireAuth } from "foundry-auth";
 import { requireBusinessPolicy } from "foundry-business";
-
-const auth = requireAuth(foundry.services.auth);
 
 app.get(
   "/api/reports",
-  auth,
+  foundry.runtime.http.authGuard,
   requireBusinessPolicy({
     services: businessModule.services,
     repositories: businessModule.repositories,
+    subject: (req) => foundry.runtime.http.subjectResolver!(req).subject,
     policies: {
       refs: [
         {
@@ -668,7 +666,7 @@ app.get(
 
 Le middleware :
 
-- utilise `req.user.id` comme subject `{ type: "user", id }` ;
+- utilise le subject fourni par le developpeur, par exemple `runtime.http.subjectResolver` ;
 - evalue les policies avec `action: "route.access"` ;
 - emet `business.policy.denied` dans l'outbox en cas de refus ;
 - renvoie une erreur `403`.
