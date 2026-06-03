@@ -6,7 +6,7 @@ export class OtplibTotpProvider implements TotpProvider {
     const secret = authenticator.generateSecret();
     return {
       secret,
-      otpauthUrl: authenticator.keyuri(label, "Foundation Core", secret)
+      otpauthUrl: authenticator.keyuri(label, "Foundry", secret)
     };
   }
 

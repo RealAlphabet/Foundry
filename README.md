@@ -1,105 +1,72 @@
-# Foundation Core
+# Foundry
 
-Foundation Core est un socle Node.js/TypeScript reutilisable pour ajouter rapidement a un futur produit :
+Foundry est un socle TypeScript modulaire pour construire des produits sans recreer a chaque fois l'identite, les actions securisees, les donnees, les evenements, le business layer ou le storage.
 
-- utilisateurs
-- sessions
-- OAuth
-- TOTP
-- audit et evenements
-- notifications
+Le package racine `foundation-core` est volontairement un kernel : il orchestre les modules, les actions, les routes, l'observabilite et les contrats transversaux. Il ne contient plus la logique Auth, OAuth2, Business ou Storage.
 
-Le domaine et les services ne dependent jamais de SQLite. SQLite est l'implementation MVP placee dans `src/infrastructure/sqlite`.
+## Modules
+
+| Package | Role | Documentation |
+| --- | --- | --- |
+| `foundation-core` | Kernel runtime, module registry, action pipeline, events HTTP basiques | [docs](docs/README.md) |
+| `foundry-identity` | Preset qui compose Auth + OAuth2 | [docs](packages/foundry-identity/README.md) |
+| `foundry-auth` | Users, credentials, sessions, TOTP, passkeys, backup codes, security flows | [docs](packages/foundry-auth/README.md) |
+| `foundry-oauth2` | Providers OAuth2 multi-instances, linking, login policy | [docs](packages/foundry-oauth2/README.md) |
+| `foundry-data` | Data layer declaratif, migrations, transactions, adapters | [docs](packages/foundry-data/README.md) |
+| `foundry-policy` | Policies configurables et evaluables par les modules | [docs](packages/foundry-policy/README.md) |
+| `foundry-acl` | ACL/ABAC, resource loaders, rules | [docs](packages/foundry-acl/README.md) |
+| `foundry-events` | Contrats EventBus, outbox, dispatcher | [docs](packages/foundry-events/README.md) |
+| `foundry-observability` | Logger, metrics, tracer, health, diagnostics | [docs](packages/foundry-observability/README.md) |
+| `foundry-business` | Currencies, wallets, ledger, products, plans, subscriptions, coupons, gift cards | [docs](packages/foundry-business/README.md) |
+| `foundry-storage` | Buckets, objects, upload sessions, providers locaux/S3 compatibles | [docs](packages/foundry-storage/README.md) |
+| `@foundation/client` | Client HTTP Identity | [docs](packages/client/README.md) |
+| `foundry-business-client` | Client HTTP Business | [docs](packages/foundry-business-client/README.md) |
+| `foundry-storage-client` | Client HTTP Storage | [docs](packages/foundry-storage-client/README.md) |
 
 ## Demarrage
 
 ```bash
 npm install
+npm run typecheck
+npm test
 npm run dev
 ```
 
-Variables utiles :
+Le serveur de developpement expose le preset Identity. Pour composer votre propre runtime :
 
-- `DATABASE_PATH`
-- `ENCRYPTION_KEY_HEX`
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
-- `DISCORD_CLIENT_ID`
-- `DISCORD_CLIENT_SECRET`
+```ts
+import { createFoundryKernel } from "foundation-core";
+import { createAuthModule } from "foundry-auth";
+import { createOAuth2Module } from "foundry-oauth2";
 
-## Architecture
+const foundry = createFoundryKernel();
 
-```txt
-src/
-  modules/
-  core/
-    repositories/
-    services/
-    types/
-  infrastructure/
-    sqlite/
-    crypto/
-    oauth/
-    logging/
-  api/
-    controllers/
-    middlewares/
-    routes/
-packages/
-  client/
-  vue/
+await foundry.register(createAuthModule({ encryptionKey }));
+await foundry.register(createOAuth2Module({ encryptionKey, providers: [] }));
+await foundry.start();
 ```
 
-Les controllers Express deleguent aux services. Les services utilisent uniquement des interfaces de repositories et des ports techniques.
+Pour un produit qui veut directement Auth + OAuth2 :
+
+```ts
+import { createFoundryIdentityPreset } from "foundry-identity";
+
+const foundry = await createFoundryIdentityPreset({
+  databasePath: "foundry.sqlite",
+  encryptionKey,
+  session: { ttlMs: 1000 * 60 * 60 * 24 * 14 }
+});
+```
 
 ## Documentation
 
-- [Utiliser Foundation Core dans un projet](docs/getting-started.md)
-- [Integration serveur](docs/server-integration.md)
-- [SDK client](docs/client-sdk.md)
-- [API HTTP](docs/http-api.md)
-- [Exploitation et securite](docs/operations.md)
-- [Security flows](docs/security-flows.md)
-- [Passkeys](docs/passkeys.md)
-- [Rate limit et captcha](docs/rate-limit-and-captcha.md)
-- [Password policy](docs/password-policy.md)
-- [Exemple Turnstile complet](docs/examples-turnstile.md)
-- [Foundry Business](docs/foundry-business.md)
+Commencez par [l'index documentation](docs/README.md). Les guides detailles sont ranges dans le package qui porte la responsabilite concernee, afin d'eviter les docs globales qui vieillissent mal.
 
-## API MVP
+## Principes
 
-- `POST /auth/register`
-- `POST /auth/login`
-- `POST /auth/logout`
-- `GET /auth/me`
-- `GET /sessions`
-- `DELETE /sessions/:id`
-- `GET /oauth/:provider/authorize`
-- `POST /oauth/:provider/callback`
-- `GET /oauth/connections`
-- `DELETE /oauth/connections/:id`
-- `POST /totp/setup`
-- `POST /totp/verify`
-- `DELETE /totp`
-- `GET /events`
-
-## SDK
-
-```ts
-import { FoundationClient } from "@foundation/client";
-
-const client = new FoundationClient({ baseUrl: "http://localhost:3000" });
-
-await client.auth.register({
-  email: "ada@example.com",
-  username: "ada",
-  displayName: "Ada",
-  password: "correct horse battery staple"
-});
-
-const result = await client.auth.login("ada@example.com", "correct horse battery staple");
-
-if (result.status === "authenticated") {
-  const me = await client.auth.me();
-}
-```
+- Core reste un kernel pur.
+- Les modules declarent leurs actions, policies, ACL, data entities, health checks et diagnostics.
+- Les operations sensibles passent par `ActionPipeline`.
+- Les repositories sont abstraits derriere les packages metier.
+- `foundry-data` fournit les primitives de schema, migration et transaction sans supposer que tout moteur est SQL.
+- SQLite reste l'adapter local par defaut, pas une dependance du domaine.

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
-import { createFoundationCore } from "foundation-core";
+import { createFoundryIdentityPreset } from "foundry-identity";
 import {
   createBusinessModule,
   type BusinessModule,
@@ -57,7 +57,7 @@ class FakePaymentAdapter implements PaymentProviderAdapter<FakeWebhookPayload> {
   }
 }
 
-const foundry = createFoundationCore({
+const foundry = await createFoundryIdentityPreset({
   databasePath: process.env.DATABASE_PATH ?? "business-pricing-adapters.sqlite",
   encryptionKey: encryptionKeyFromEnv()
 });
@@ -70,6 +70,7 @@ const businessModule = createBusinessModule({
 const fakePayments = new FakePaymentAdapter();
 
 await foundry.register(businessModule);
+await foundry.start();
 foundry.app.use(express.json());
 
 const business = requireBusinessModule(businessModule);

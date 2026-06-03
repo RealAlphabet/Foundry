@@ -48,7 +48,7 @@ const subscriptionEntity = defineEntity("business.subscription", {
 
 ## Field types
 
-Types MVP :
+Types supportes :
 
 - id ;
 - text ;
@@ -180,8 +180,6 @@ Etat implementation : `ActionPipeline` peut exiger `transaction: "required"` et 
 
 Le data layer genere ou applique les migrations.
 
-MVP :
-
 - create table/collection ;
 - add column/field ;
 - create index ;
@@ -254,23 +252,9 @@ Chaque adapter doit passer une suite commune :
 - nullable/default values ;
 - concurrent idempotency if supported.
 
-## Migration depuis l'etat actuel
-
-Aujourd'hui :
-
-- Core et Business declarent manuellement tables SQLite, mappers et repositories.
-
-Cible progressive :
-
-1. definir `foundry-data` ;
-2. migrer les entites Business les plus simples ;
-3. migrer ledger avec garanties transactionnelles ;
-4. migrer Auth ;
-5. preparer Storage sur data layer des le depart.
-
-Etat actuel :
+## Etat Des Modules
 
 - `foundry-data` existe ;
 - Business et Storage declarent deja des entites ;
 - `FoundryDataRuntime` applique les declarations module ;
-- Business et Storage gardent encore leurs repositories metier propres.
+- Business, Auth, OAuth2 et Storage gardent leurs repositories metier propres au-dessus des contrats data.

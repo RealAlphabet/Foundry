@@ -1,91 +1,109 @@
-# Exploitation et securite
+# Operations Et Securite
 
-Ce document liste les points a configurer avant d'utiliser Foundation Core dans un vrai produit.
+Ce document liste les points transversaux a configurer avant d'utiliser Foundry dans un vrai produit. Les details par domaine vivent dans les packages concernes.
 
 ## Secrets
 
 `ENCRYPTION_KEY_HEX` doit etre une cle de 32 octets encodee en hexadecimal, soit 64 caracteres hexadecimaux.
 
-Cette cle chiffre :
+Cette cle est consommee par les modules qui chiffrent des secrets, notamment Auth et OAuth2 :
 
-- les access tokens OAuth ;
-- les refresh tokens OAuth ;
-- les secrets TOTP.
+- secrets TOTP ;
+- tokens OAuth2 ;
+- materiel sensible lie aux challenges.
 
 Si cette cle est perdue, les secrets chiffres existants ne pourront plus etre lus.
 
 ## Sessions
 
-Les tokens de session ne sont jamais stockes en clair.
+Les sessions appartiennent a `foundry-auth`, pas au kernel.
 
-Flux :
+Le flux par defaut :
 
-1. Foundation Core genere un token aleatoire.
+1. Auth genere un token aleatoire.
 2. Le token clair est retourne au client une seule fois.
-3. Le hash SHA-256 du token est stocke en base.
+3. Le hash du token est stocke.
 4. Les requetes suivantes envoient `Authorization: Bearer <token>`.
-5. Foundation Core hash le token recu et cherche la session associee.
+5. Auth verifie le token, l'expiration et la revocation.
 
-## Mots de passe
+La duree de session est configurable via :
 
-Les mots de passe sont hashes avec Argon2id.
+```ts
+createFoundryIdentityPreset({
+  databasePath: "foundry.sqlite",
+  encryptionKey,
+  session: {
+    ttlMs: 1000 * 60 * 60 * 24 * 14
+  }
+});
+```
 
-Le code applicatif ne doit jamais manipuler les hashes directement. Il doit passer par `AuthenticationService`.
+## Mots De Passe
 
-## SQLite MVP
+Les mots de passe sont hashes par `foundry-auth`. Le code applicatif ne doit jamais manipuler les hashes directement.
 
-SQLite est configure avec :
+Les politiques de mot de passe sont configurables via le module Auth.
 
-- WAL active ;
-- foreign keys activees ;
-- index sur emails, sessions, evenements et connexions OAuth.
+## Persistance
 
-En production, gardez le fichier SQLite sur un disque persistant et sauvegarde.
+SQLite est l'adapter local principal, mais le domaine ne doit pas dependre de SQLite.
 
-## Audit
+Les modules doivent exposer des repositories abstraits. Les schemas declaratifs, migrations et transactions compatibles adapters vivent dans `foundry-data`.
 
-Les services publient des evenements via une interface unique.
+## Audit Et Outbox
 
-Les evenements sont utiles pour :
+Les modules emettent des evenements metier via les contrats `foundry-events`.
+
+Les evenements servent a :
 
 - audit ;
 - analytics ;
 - monitoring ;
-- debugging.
+- debugging ;
+- dispatch asynchrone via outbox.
 
-Ils ne doivent pas etre utilises comme source unique de reconstruction de l'etat metier.
+Ils ne doivent pas etre la seule source de reconstruction de l'etat metier tant qu'un module ne declare pas explicitement ce modele.
 
 ## HTTPS
 
-En production, Foundation Core doit etre expose uniquement derriere HTTPS.
+En production, exposez Foundry uniquement derriere HTTPS. Les bearer tokens, cookies de session, codes OAuth2 et challenges ne doivent pas circuler en clair.
 
-Les tokens bearer ne doivent pas circuler en clair.
+## CORS Et Cookies
 
-## CORS et cookies
+Foundry ne force pas une strategie globale.
 
-Le MVP ne configure pas CORS ni cookies HTTP-only par defaut.
-
-Deux strategies sont possibles :
+Deux strategies courantes :
 
 - bearer token gere par le client ;
 - cookie HTTP-only gere par une couche API superieure.
 
 Pour une application web publique, privilegiez HTTPS, cookies `HttpOnly`, `Secure`, `SameSite=Lax` ou `SameSite=Strict`, et protection CSRF si necessaire.
 
-## Migration vers un autre moteur
+## Observability
 
-La persistance est abstraite par interfaces.
+Le runtime fournit des noops par defaut pour logger, metrics, tracer, health et diagnostics. Cela evite d'imposer Prometheus, OpenTelemetry, Sentry ou Datadog.
 
-Pour ajouter PostgreSQL :
+Remplacez seulement les ports utiles :
 
-1. Creer `src/infrastructure/postgres`.
-2. Implementer les repositories existants.
-3. Fournir un adapter `DataStore` PostgreSQL compatible avec `foundry-data`.
-4. Garder les services inchanges.
+```ts
+import { createFoundryKernel } from "foundation-core";
+import { ConsoleLogger, MemoryMetricsSink } from "foundry-observability";
 
-Pour ajouter MongoDB :
+const foundry = createFoundryKernel({
+  observability: {
+    logger: new ConsoleLogger(),
+    metrics: new MemoryMetricsSink()
+  }
+});
+```
 
-1. Creer `src/infrastructure/mongo`.
-2. Mapper les documents vers les types du domaine.
-3. Implementer les memes interfaces.
-4. Garder les controllers et services inchanges.
+## Arret Propre
+
+```ts
+process.on("SIGTERM", async () => {
+  await foundry.stop();
+  await foundry.dispose();
+});
+```
+
+`stop()` arrete les workers. `dispose()` ferme les ressources exposees par le runtime ou les modules.

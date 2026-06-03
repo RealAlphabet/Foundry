@@ -108,7 +108,7 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
     register(runtime: FoundryRuntime) {
       const auth = runtime.services.auth as AuthenticationService | undefined;
       if (!auth) {
-        throw new Error("Foundry Storage requires Foundry Core auth service");
+        throw new Error("Foundry Storage requires an auth service in the Foundry runtime");
       }
 
       const mountPath = options.mountPath ?? "/storage";

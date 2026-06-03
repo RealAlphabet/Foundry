@@ -1,25 +1,29 @@
 # Vision
 
-Foundation Core est un socle réutilisable.
+Foundry doit permettre de demarrer un futur produit avec des briques production-ready plutot qu'un amas de plomberie reecrite a chaque projet.
 
-Ce projet n'est pas :
+Le but n'est pas de creer une application metier. Foundry fournit des primitives reutilisables :
 
-* un framework frontend
-* un moteur de workflow
-* une plateforme de plugins
-* une marketplace
-* un système multi-tenant complexe
+- identifier un acteur ;
+- authentifier et emettre une session ;
+- executer une action securisee ;
+- evaluer policies et ACL ;
+- persister des donnees via des repositories abstraits ;
+- emettre des evenements et une outbox ;
+- observer le runtime ;
+- modeliser valeur, possession, droits et stockage.
 
-Il fournit uniquement :
+## Direction
 
-* identité utilisateur
-* authentification
-* OAuth
-* TOTP
-* événements
-* audit
-* notifications
+Core reste petit. Les domaines vivent dans des modules autonomes. Les integrations concretes, comme OAuth2, S3 compatible, SQLite ou futurs providers paiement, sont des adapters ou extensions.
 
-Le but est de pouvoir réutiliser ces briques dans plusieurs projets sans les reconstruire.
+Cette separation doit permettre d'ajouter demain :
 
-Foundation Core doit être suffisamment petit pour rester maintenable et suffisamment générique pour être réutilisé.
+- `foundry-admin`
+- `foundry-forms`
+- `foundry-surveys`
+- `foundry-storage`
+- nouveaux providers Auth/OAuth2
+- nouveaux adapters Data
+
+sans modifier le kernel.

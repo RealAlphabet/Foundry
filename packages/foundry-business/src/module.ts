@@ -40,7 +40,7 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
       const auth = runtime.services.auth as AuthenticationService | undefined;
       const events = runtime.services.events as EventBus | undefined;
       if (!auth || !events) {
-        throw new Error("Foundry Business requires Foundry Core auth and events services");
+        throw new Error("Foundry Business requires auth and events services in the Foundry runtime");
       }
 
       const repositories = instrumentRepositories(

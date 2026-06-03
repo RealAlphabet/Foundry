@@ -1,6 +1,6 @@
 # Foundry Business
 
-Foundry Business est un module independant au-dessus de Foundry Core.
+Foundry Business est un module independant au-dessus du kernel Foundry.
 
 Il fournit des primitives metier reutilisables :
 
@@ -30,9 +30,9 @@ await foundry.register(
 );
 ```
 
-Foundry Core ne depend pas de Business.
+Le kernel ne depend pas de Business.
 
-Le checkup de migration vers `foundry-data` est documente dans `docs/foundry-business-data-layer.md`.
+Le checkup de migration vers `foundry-data` est documente dans [data-layer.md](data-layer.md).
 
 ## Subjects
 
@@ -437,7 +437,7 @@ Il ne decide pas si une action est autorisee : ce role appartient aux policies.
 
 Une subscription active un plan.
 
-Le lifecycle MVP production couvre maintenant :
+Le lifecycle production couvre :
 
 - creation ;
 - renewal ;
@@ -636,7 +636,7 @@ Foundry Business fournit `requireBusinessPolicy(...)` pour evaluer une policy su
 Exemple avec une policy standard :
 
 ```ts
-import { requireAuth } from "foundation-core";
+import { requireAuth } from "foundry-auth";
 import { requireBusinessPolicy } from "foundry-business";
 
 const auth = requireAuth(foundry.services.auth);
@@ -730,7 +730,7 @@ Recommandation :
 
 ## Observability et outbox
 
-Foundry Business utilise l'observabilite exposee par Foundry Core :
+Foundry Business utilise l'observabilite exposee par le runtime Foundry :
 
 - logger ;
 - metrics ;
@@ -804,7 +804,7 @@ await business.services.outbox.dispatchPending();
 Exemple complet :
 
 ```txt
-examples/foundry-business-observability
+../examples/observability
 ```
 
 Il montre :
@@ -817,7 +817,7 @@ Il montre :
 ## Examples
 
 ```txt
-examples/foundry-business-observability
+../examples/observability
 ```
 
 Montre :
@@ -828,7 +828,7 @@ Montre :
 - transaction multi-repositories.
 
 ```txt
-examples/foundry-business-pricing-adapters
+../examples/pricing-adapters
 ```
 
 Montre :

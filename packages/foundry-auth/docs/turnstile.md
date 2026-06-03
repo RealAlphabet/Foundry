@@ -3,7 +3,7 @@
 L'exemple executable est disponible dans :
 
 ```txt
-examples/turnstile-express
+../examples/turnstile-express
 ```
 
 Il montre :

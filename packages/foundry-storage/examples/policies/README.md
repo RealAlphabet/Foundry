@@ -2,15 +2,16 @@
 
 Cet exemple montre comment proteger Storage avec les mecanismes disponibles aujourd'hui :
 
-- `security.policies` dans Core pour les checks globaux comme rate limit, captcha ou challenge ;
 - `actions` dans `createStorageModule` pour les checks proches de Storage ;
-- le futur `foundry-acl` devra porter les decisions ABAC riches.
+- `foundry-policy` pour les regles declaratives ;
+- `foundry-acl` pour les decisions ABAC riches.
 
 ## Exemple
 
 ```ts
 import { randomBytes } from "node:crypto";
-import { createFoundationCore, MemoryRateLimitStore, RateLimitCheck } from "foundation-core";
+import { createFoundryIdentityPreset } from "foundry-identity";
+import { MemoryRateLimitStore, RateLimitCheck } from "foundry-auth";
 import { definePolicy, PolicyRegistry } from "foundry-policy";
 import { createStorageModule, SQLiteStoragePersistence } from "foundry-storage";
 
@@ -52,7 +53,7 @@ const policies = new PolicyRegistry([
   })
 ]);
 
-const foundry = createFoundationCore({
+const foundry = await createFoundryIdentityPreset({
   databasePath: "foundry.sqlite",
   encryptionKey: randomBytes(32),
   actions: {
@@ -72,7 +73,7 @@ const foundry = createFoundationCore({
   }
 });
 
-foundry.register(
+await foundry.register(
   createStorageModule({
     repositories: storageRepositories,
     actions: {
@@ -87,6 +88,8 @@ foundry.register(
     }
   })
 );
+
+await foundry.start();
 ```
 
 ## Separation Des Responsabilites
@@ -108,7 +111,7 @@ Les regles produit doivent rester configurables :
 
 Pour ces regles, utiliser `foundry-policy`.
 
-Quand `foundry-acl` existera, les checks riches devront prendre la forme :
+Les checks riches peuvent prendre la forme :
 
 ```ts
 acl.can({

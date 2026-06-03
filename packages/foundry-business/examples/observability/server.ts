@@ -1,14 +1,14 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
+import { createFoundryIdentityPreset } from "foundry-identity";
 import {
-  createFoundationCore,
   MemoryDiagnosticsRegistry,
   MemoryHealthCheckRegistry,
   type FoundryObservability,
   type LogEvent,
   type ObservabilityAttributes,
   type Span
-} from "foundation-core";
+} from "foundry-observability";
 import { createBusinessModule, type BusinessModule, type SubjectReference } from "foundry-business";
 
 function encryptionKeyFromEnv(): Buffer {
@@ -63,7 +63,7 @@ const observability: Partial<FoundryObservability> = {
   diagnostics
 };
 
-const foundry = createFoundationCore({
+const foundry = await createFoundryIdentityPreset({
   databasePath: process.env.DATABASE_PATH ?? "business-observability.sqlite",
   encryptionKey: encryptionKeyFromEnv(),
   observability
@@ -76,6 +76,7 @@ const businessModule = createBusinessModule({
 });
 
 await foundry.register(businessModule);
+await foundry.start();
 
 foundry.app.use(express.json());
 

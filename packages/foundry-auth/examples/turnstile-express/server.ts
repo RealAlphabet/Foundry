@@ -6,9 +6,9 @@ import {
   MemoryAuthFlowManager,
   MemoryRateLimitStore,
   RateLimitCheck,
-  TurnstileCaptchaProvider,
-  createFoundationCore
-} from "foundation-core";
+  TurnstileCaptchaProvider
+} from "foundry-auth";
+import { createFoundryIdentityPreset } from "foundry-identity";
 
 const app = express();
 const flowManager = new MemoryAuthFlowManager();
@@ -61,7 +61,7 @@ const captchaCompletionLimit = new RateLimitCheck({
   refillPeriodMs: 1000
 });
 
-const foundation = createFoundationCore({
+const foundation = await createFoundryIdentityPreset({
   databasePath: process.env.DATABASE_PATH ?? "turnstile-example.sqlite",
   encryptionKey: process.env.ENCRYPTION_KEY_HEX
     ? Buffer.from(process.env.ENCRYPTION_KEY_HEX, "hex")
@@ -101,6 +101,8 @@ const foundation = createFoundationCore({
 
 app.use("/foundation", foundation.app);
 app.use(express.static("public"));
+
+await foundation.start();
 
 app.listen(4000, () => {
   console.info("Turnstile example running on http://localhost:4000");

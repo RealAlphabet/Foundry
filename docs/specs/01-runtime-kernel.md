@@ -50,7 +50,7 @@ Exemple identity :
 ```ts
 import { createFoundryIdentityPreset } from "foundry-identity";
 
-const foundry = createFoundryIdentityPreset({
+const foundry = await createFoundryIdentityPreset({
   databasePath: "identity.sqlite",
   encryptionKey
 });
@@ -177,7 +177,7 @@ L'erreur HTTP 401 specialisee appartient a `foundry-auth`.
 
 - Le kernel reste sans dependance metier.
 - Le kernel ne depend pas de SQLite.
-- Le kernel ne force pas Express a long terme, mais Express peut rester l'adapter HTTP MVP.
+- Le kernel ne force pas Express a long terme, meme si Express reste l'adapter HTTP actuel.
 - Les modules ne doivent pas acceder aux internals d'un autre module.
 
 ## Migration depuis l'etat actuel
@@ -186,7 +186,7 @@ La composition explicite devient :
 
 ```ts
 createFoundryKernel(...)
-foundry.register(createDataModule(...))
 foundry.register(createAuthModule(...))
 foundry.register(createOAuth2Module(...))
+foundry.register(createStorageModule(...))
 ```

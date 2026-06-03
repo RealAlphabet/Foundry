@@ -1,44 +1,53 @@
 # Architecture
 
-Structure cible :
+Foundry est organise autour d'un kernel minimal et de modules independants.
 
 ```txt
-src/
+foundation-core
+  module registry
+  action pipeline
+  runtime lifecycle
+  HTTP mounting
 
-  modules/
-
-    users/
-    auth/
-    oauth/
-    totp/
-    notifications/
-    events/
-
-  core/
-
-    repositories/
-    services/
-    types/
-
-  infrastructure/
-
-    sqlite/
-    crypto/
-    oauth/
-    logging/
-
-  api/
-
-    controllers/
-    middlewares/
-    routes/
+packages/
+  foundry-auth
+  foundry-oauth2
+  foundry-identity
+  foundry-data
+  foundry-policy
+  foundry-acl
+  foundry-events
+  foundry-observability
+  foundry-business
+  foundry-storage
+  clients...
 ```
 
-Principes :
+## Responsabilites
 
-* dépendances orientées vers le domaine
-* logique métier isolée
-* repositories abstraits
-* infrastructure interchangeable
+`foundation-core` ne connait pas les utilisateurs, sessions, OAuth2, wallets, subscriptions ou objects storage. Il expose les contrats permettant aux modules de s'enregistrer.
 
-Les controllers Express ne doivent contenir aucune logique métier.
+Les modules portent leur domaine :
+
+- Auth gere les utilisateurs, credentials, sessions et challenges.
+- OAuth2 etend Auth pour connecter ou authentifier via des comptes externes.
+- Business gere la valeur, la possession et les droits.
+- Storage gere buckets, objets, upload sessions et providers de stockage.
+- Data, Policy, ACL, Events et Observability sont des briques transversales reutilisables.
+
+## Flux Runtime
+
+1. `createFoundryKernel(...)` cree le runtime.
+2. `foundry.register(module)` valide le manifeste du module.
+3. Le registry enregistre actions, policies, ACL, data declarations et observability declarations.
+4. `module.register(runtime)` effectue le cablage imperatif restant : services, repositories, routes, workers.
+5. `foundry.start()` demarre les workers declares.
+6. `foundry.stop()` puis `foundry.dispose()` ferment proprement les ressources.
+
+## Regles De Frontiere
+
+- Core ne depend jamais de `foundry-auth`, `foundry-oauth2`, `foundry-business`, `foundry-storage` ou `foundry-identity`.
+- Les packages transversaux ne dependent pas des modules metier.
+- Les domaines ne manipulent pas directement SQLite.
+- Les routes appellent des services via actions lorsque l'operation est sensible.
+- Les decisions produit extensibles passent par policies, ACL, checks ou hooks, pas par du code hardcode dans Core.

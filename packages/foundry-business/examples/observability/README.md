@@ -54,15 +54,15 @@ Watch the terminal output for:
 
 ## Why noop by default?
 
-Foundry Core and Foundry Business must not force a vendor or runtime cost.
+Foundry runtime and Foundry Business must not force a vendor or runtime cost.
 
 The default observability implementation does nothing so the framework can run without OpenTelemetry, Prometheus, Sentry, Datadog, or any other provider.
 
 Applications opt in by passing their own contracts:
 
 ```ts
-const foundry = createFoundationCore({
-  databasePath: "foundation.sqlite",
+const foundry = await createFoundryIdentityPreset({
+  databasePath: "foundry.sqlite",
   encryptionKey,
   observability: {
     logger,

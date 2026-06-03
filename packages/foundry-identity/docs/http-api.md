@@ -392,7 +392,7 @@ POST /security/passkeys
 Authorization: Bearer <token>
 ```
 
-Body MVP :
+Body :
 
 ```json
 {

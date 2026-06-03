@@ -1,6 +1,6 @@
 # Turnstile Express example
 
-This example shows a complete captcha challenge flow with Foundation Core and Cloudflare Turnstile.
+This example shows a complete captcha challenge flow with Foundry Identity and Cloudflare Turnstile.
 
 ```bash
 npm install
