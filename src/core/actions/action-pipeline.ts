@@ -1,6 +1,6 @@
 import { createNoopObservability, type FoundryObservability } from "foundry-observability";
-import type { AclContext, AclDecision, AclResource, AclSubject } from "foundry-acl";
-import type { PolicyContext, PolicyEngine, PolicyEvaluationResult, PolicySet } from "foundry-policy";
+import type { AclResource, AclSubject } from "foundry-acl";
+import type { PolicyEngine, PolicySet } from "foundry-policy";
 import type {
   ActionCheck,
   ActionContext,
@@ -15,20 +15,14 @@ import type {
   ActionRunner,
   ActionSecurityPort,
   ActionTransactionManager,
-  ActionTransactionMode,
-  NormalizedActionContext,
-  ActionChallenge
+  NormalizedActionContext
 } from "./action-types.js";
-
-export class ActionPipelineError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly statusCode = 500
-  ) {
-    super(message);
-  }
-}
+import { ActionPipelineError } from "./action-errors.js";
+import { aclDecisionToInterruption, toAclContext, toAclRequest, toAclSubject } from "./acl-evaluation.js";
+import { normalizeContext } from "./context.js";
+import { callHook, mergeHooks } from "./hooks.js";
+import { mergePolicySets, policyResultToInterruption, toPolicyContext } from "./policy-evaluation.js";
+import { executeWithTransaction } from "./transactions.js";
 
 export class ActionPipeline implements ActionRunner {
   private readonly definitions = new Map<string, ActionDefinition>();
@@ -115,7 +109,7 @@ export class ActionPipeline implements ActionRunner {
         return checkInterruption;
       }
 
-      const result = await this.executeWithTransaction(transaction, transactionManager, handler);
+      const result = await executeWithTransaction(transaction, transactionManager, handler);
       if (consumeFlowOnSuccess && normalized.flowId) {
         await this.security?.consumeFlow({
           flowId: normalized.flowId,
@@ -253,26 +247,6 @@ export class ActionPipeline implements ActionRunner {
     return null;
   }
 
-  private async executeWithTransaction<T>(
-    transaction: ActionTransactionMode,
-    transactionManager: ActionTransactionManager | undefined,
-    handler: () => Promise<T> | T
-  ): Promise<T> {
-    if (transaction === "none") {
-      return handler();
-    }
-    if (!transactionManager) {
-      if (transaction === "required") {
-        throw new ActionPipelineError(
-          "Action requires a transaction manager",
-          "action_transaction_required"
-        );
-      }
-      return handler();
-    }
-    return transactionManager.run(handler);
-  }
-
   private async recordInterruption(
     hooks: Required<ActionHooks>,
     context: NormalizedActionContext,
@@ -293,128 +267,4 @@ export class ActionPipeline implements ActionRunner {
     this.observability.metrics.increment("foundry.action.run", 1, tags);
     this.observability.metrics.observe("foundry.action.duration_ms", Date.now() - started, tags);
   }
-}
-
-function toPolicyContext(context: NormalizedActionContext): PolicyContext {
-  return {
-    action: context.action,
-    subject: context.subject,
-    actor: context.actor ?? (context.actorId ? { type: "actor", id: context.actorId } : undefined),
-    subjectKey: context.subjectKey,
-    actorId: context.actorId,
-    target: context.target,
-    request: context.request,
-    now: context.startedAt,
-    metadata: context.metadata
-  };
-}
-
-function policyResultToInterruption(result: PolicyEvaluationResult): ActionInterruption | null {
-  if ("allowed" in result && result.allowed) {
-    return null;
-  }
-  if ("challenge" in result) {
-    return {
-      status: "challenge_required",
-      flowId: result.flowId,
-      challenges: [result.challengeDefinition as ActionChallenge],
-      expiresAt: result.expiresAt
-    };
-  }
-  return {
-    status: "blocked",
-    reason: result.reason,
-    message: result.publicMessage ?? result.message,
-    retryAfterSeconds: result.retryAfterSeconds
-  };
-}
-
-function toAclSubject(context: NormalizedActionContext): AclSubject | undefined {
-  if (context.subject) return context.subject;
-  if (context.actor) return context.actor;
-  if (context.actorId) return { type: "actor", id: context.actorId };
-  return undefined;
-}
-
-function toAclRequest(context: NormalizedActionContext): AclContext["request"] {
-  return {
-    method: context.request?.method,
-    path: context.request?.path,
-    route: context.request?.route,
-    ipAddress: context.ipAddress,
-    userAgent: context.userAgent
-  };
-}
-
-function toAclContext(
-  context: NormalizedActionContext,
-  subject: AclSubject,
-  resource: AclResource
-): AclContext {
-  return {
-    subject,
-    action: context.action,
-    resource,
-    request: toAclRequest(context),
-    metadata: context.metadata,
-    now: context.startedAt
-  };
-}
-
-function aclDecisionToInterruption(decision: AclDecision): ActionInterruption | null {
-  if (decision.allowed) return null;
-  return {
-    status: "blocked",
-    reason: decision.reason,
-    message: decision.publicMessage
-  };
-}
-
-function mergePolicySets(
-  first: PolicySet | undefined,
-  second: PolicySet | undefined
-): PolicySet | undefined {
-  if (!first?.refs.length) return second;
-  if (!second?.refs.length) return first;
-  return {
-    mode: "all",
-    refs: [...first.refs, ...second.refs]
-  };
-}
-
-function normalizeContext(action: ActionName, context: ActionContext): NormalizedActionContext {
-  return {
-    ...context,
-    action,
-    metadata: context.metadata ?? {},
-    startedAt: new Date()
-  };
-}
-
-function mergeHooks(...items: Array<ActionHooks | undefined>): Required<ActionHooks> {
-  return {
-    beforeAction: composeHooks(items.map((item) => item?.beforeAction)),
-    afterAction: composeHooks(items.map((item) => item?.afterAction)),
-    onDenied: composeHooks(items.map((item) => item?.onDenied)),
-    onChallenge: composeHooks(items.map((item) => item?.onChallenge)),
-    onCommitted: composeHooks(items.map((item) => item?.onCommitted)),
-    onError: composeHooks(items.map((item) => item?.onError))
-  };
-}
-
-function composeHooks<THook extends (...args: any[]) => Promise<void> | void>(
-  hooks: Array<THook | undefined>
-): THook {
-  return (async (...args: Parameters<THook>) => {
-    for (const hook of hooks) {
-      await hook?.(...args);
-    }
-  }) as THook;
-}
-
-async function callHook<THook extends (...args: any[]) => Promise<void> | void>(
-  hook: THook,
-  ...args: Parameters<THook>
-): Promise<void> {
-  await hook(...args);
 }

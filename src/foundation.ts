@@ -17,6 +17,7 @@ import { FoundryDataRuntime, type DataStore } from "foundry-data";
 import {
   createOutboxDispatcher,
   type EventBus,
+  type OutboxDeadLetterRepository,
   type OutboxDispatcher,
   type OutboxRepository
 } from "foundry-events";
@@ -40,6 +41,11 @@ export interface FoundryKernelOptions {
   events?: {
     bus?: EventBus;
     outbox?: OutboxRepository;
+    deadLetter?: OutboxDeadLetterRepository;
+    dispatch?: {
+      maxAttempts?: number;
+      backoffMs?: number;
+    };
     dispatcher?: OutboxDispatcher;
     worker?: {
       enabled?: boolean;
@@ -93,7 +99,10 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
   const outboxDispatcher =
     options.events?.dispatcher ??
     (options.events?.outbox && eventBus
-      ? createOutboxDispatcher(options.events.outbox, eventBus)
+      ? createOutboxDispatcher(options.events.outbox, eventBus, {
+          retry: options.events.dispatch,
+          deadLetter: options.events.deadLetter
+        })
       : undefined);
 
   const runtime: FoundryRuntime = {
@@ -159,7 +168,9 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
     observability.diagnostics.register({
       name: "outbox",
       async collect() {
-        return { pending: await options.events!.outbox!.countPending!() };
+        return outboxDispatcher?.diagnostics
+          ? { ...(await outboxDispatcher.diagnostics()) }
+          : { pending: await options.events!.outbox!.countPending!() };
       }
     });
   }

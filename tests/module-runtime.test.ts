@@ -162,7 +162,15 @@ test("foundry kernel exposes global outbox dispatcher health and diagnostics", a
   assert.equal(kernel.repositories.outbox, repository);
   assert.equal(await (kernel.services.outboxDispatcher as { dispatchPending(limit?: number): Promise<number> }).dispatchPending(), 1);
   assert.deepEqual(emitted, ["sample.created"]);
-  assert.deepEqual(await kernel.observability.diagnostics.collect(), { outbox: { pending: 0 } });
+  assert.deepEqual(await kernel.observability.diagnostics.collect(), {
+    outbox: {
+      pending: 0,
+      dispatched: 1,
+      failed: 0,
+      deadLettered: 0,
+      deadLetter: undefined
+    }
+  });
   assert.deepEqual(await kernel.observability.health.run(), {
     "outbox.pending": { status: "ok", details: { pending: 0 } }
   });

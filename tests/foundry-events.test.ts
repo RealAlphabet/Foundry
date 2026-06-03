@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createOutboxDispatcher, type EventBus, type OutboxMessage, type OutboxRepository } from "foundry-events";
+import {
+  createOutboxDispatcher,
+  type EventBus,
+  type OutboxDeadLetterMessage,
+  type OutboxMessage,
+  type OutboxRepository
+} from "foundry-events";
 
 test("outbox dispatcher publishes pending messages and marks them dispatched", async () => {
   const published: Array<{ type: string; payload: unknown; actorId?: string }> = [];
@@ -39,4 +45,80 @@ test("outbox dispatcher publishes pending messages and marks them dispatched", a
   assert.deepEqual(published, [{ type: "business.event", payload: { ok: true }, actorId: "user-1" }]);
   assert.equal(messages[0]?.dispatchedAt, "2026-06-03T13:00:00.000Z");
   assert.equal(await dispatcher.dispatchPending(), 0);
+});
+
+test("outbox dispatcher supports detailed retry and dead-letter results", async () => {
+  const messages: OutboxMessage[] = [
+    {
+      id: "event-1",
+      type: "business.event",
+      payload: { ok: false },
+      createdAt: "2026-06-03T12:00:00.000Z"
+    }
+  ];
+  const deadLetters: Array<OutboxDeadLetterMessage> = [];
+  const repository: OutboxRepository = {
+    async append() {
+      throw new Error("append is not used by dispatcher");
+    },
+    async listPending() {
+      return messages.filter((message) => !message.dispatchedAt);
+    },
+    async markDispatched(id, dispatchedAt) {
+      const message = messages.find((candidate) => candidate.id === id);
+      if (message) message.dispatchedAt = dispatchedAt;
+    },
+    async countPending() {
+      return messages.filter((message) => !message.dispatchedAt).length;
+    }
+  };
+  const eventBus: EventBus = {
+    async emit() {
+      throw new Error("publisher_down");
+    }
+  };
+  let nowMs = new Date("2026-06-03T13:00:00.000Z").getTime();
+  const dispatcher = createOutboxDispatcher(repository, eventBus, {
+    now: () => new Date(nowMs),
+    retry: { maxAttempts: 2, backoffMs: 1000 },
+    deadLetter: {
+      async append(input) {
+        deadLetters.push(input);
+      },
+      async count() {
+        return deadLetters.length;
+      }
+    }
+  });
+
+  assert.deepEqual(await dispatcher.dispatchPendingDetailed?.(), {
+    scanned: 1,
+    dispatched: 0,
+    failed: 1,
+    deadLettered: 0
+  });
+  assert.deepEqual(await dispatcher.dispatchPendingDetailed?.(), {
+    scanned: 1,
+    dispatched: 0,
+    failed: 0,
+    deadLettered: 0
+  });
+
+  nowMs += 1000;
+  assert.deepEqual(await dispatcher.dispatchPendingDetailed?.(), {
+    scanned: 1,
+    dispatched: 0,
+    failed: 1,
+    deadLettered: 1
+  });
+  assert.equal(deadLetters.length, 1);
+  assert.equal(deadLetters[0]?.error, "publisher_down");
+  assert.equal(messages[0]?.dispatchedAt, "2026-06-03T13:00:01.000Z");
+  assert.deepEqual(await dispatcher.diagnostics?.(), {
+    pending: 0,
+    dispatched: 0,
+    failed: 2,
+    deadLettered: 1,
+    deadLetter: 1
+  });
 });
