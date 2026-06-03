@@ -11,6 +11,7 @@
     "packages/foundry-policy",
     "packages/foundry-events",
     "packages/foundry-observability",
+    "packages/foundry-governance",
     "packages/foundry-auth",
     "packages/foundry-identity",
     "packages/foundry-oauth2",

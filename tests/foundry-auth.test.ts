@@ -3,15 +3,18 @@ import test from "node:test";
 import { randomBytes } from "node:crypto";
 import { authActionNames, createAuthModule, type AuthMethodProvider, type PasskeyAssertionVerifier } from "../packages/foundry-auth/src/index.js";
 import { FoundryDataRuntime, SQLiteDataStore } from "../packages/foundry-data/src/index.js";
+import { GovernanceRegistry } from "../packages/foundry-governance/src/index.js";
 import { ActionPipeline, createNoopObservability, FoundryModuleRegistry, type FoundryRuntime } from "../src/index.js";
 
 function setupRuntime() {
   const observability = createNoopObservability();
   const actions = new ActionPipeline({ observability });
   const data = new FoundryDataRuntime({ store: new SQLiteDataStore({ path: ":memory:" }) });
+  const governance = new GovernanceRegistry();
   const runtime: FoundryRuntime = {
     app: {} as FoundryRuntime["app"],
     observability,
+    governance,
     actions,
     data,
     services: {},

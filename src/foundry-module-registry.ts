@@ -64,6 +64,7 @@ export class FoundryModuleRegistry implements FoundryModuleRuntimeRegistry {
     this.registerAcl(module);
     await this.registerData(module);
     this.registerObservability(module);
+    this.registerGovernance(module);
     this.registerWorkers(module);
 
     await module.register(this.runtime);
@@ -156,6 +157,12 @@ export class FoundryModuleRegistry implements FoundryModuleRuntimeRegistry {
       if (typeof provider !== "string") {
         this.runtime.observability.diagnostics.register(provider);
       }
+    }
+  }
+
+  private registerGovernance(module: FoundryModule): void {
+    for (const resource of module.governance?.resources ?? []) {
+      this.runtime.governance.register(resource);
     }
   }
 

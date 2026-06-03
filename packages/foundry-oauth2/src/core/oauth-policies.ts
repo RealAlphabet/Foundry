@@ -1,4 +1,5 @@
 import type { EntityId, User } from "foundry-auth";
+import type { SubjectReference } from "foundry-governance";
 import type { OAuthProviderKey, OAuthProviderType, OAuthUserInfo } from "./types.js";
 
 export interface OAuth2PolicyBaseInput {
@@ -10,7 +11,7 @@ export interface OAuth2PolicyBaseInput {
 }
 
 export interface OAuth2ConnectionPolicyInput extends OAuth2PolicyBaseInput {
-  subject: { type: "user"; id: EntityId };
+  subject: SubjectReference;
 }
 
 export type OAuth2ConnectionPolicyDecision =
@@ -24,7 +25,7 @@ export interface OAuth2ConnectionPolicy {
 
 export interface OAuth2LoginPolicyInput extends OAuth2PolicyBaseInput {
   connectionId: EntityId;
-  subject: { type: "user"; id: EntityId };
+  subject: SubjectReference;
 }
 
 export type OAuth2LoginPolicyDecision =
@@ -38,7 +39,7 @@ export interface OAuth2LoginPolicy {
 
 export type OAuth2ProvisioningPolicyDecision =
   | { effect: "create_user"; loginEnabled?: boolean }
-  | { effect: "link_to_user"; subject: { type: "user"; id: EntityId }; loginEnabled?: boolean }
+  | { effect: "link_to_user"; subject: SubjectReference; loginEnabled?: boolean }
   | { effect: "deny"; reason: string; message?: string };
 
 export interface OAuth2ProvisioningPolicy {

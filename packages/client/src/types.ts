@@ -102,7 +102,7 @@ export interface OAuthAuthorizationStart {
 
 export interface OAuthConnection {
   id: string;
-  userId: string;
+  subject: { type: string; id: string };
   providerKey: string;
   providerType: string;
   providerUserId: string;

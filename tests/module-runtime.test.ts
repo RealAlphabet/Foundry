@@ -4,6 +4,7 @@ import type { EventBus, OutboxMessage, OutboxRepository } from "../packages/foun
 import { AclResourceLoaderRegistry, AclRuleRegistry, defineAclResourceLoader, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import { defineEntity, field, FoundryDataRuntime, SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
+import { GovernanceRegistry } from "../packages/foundry-governance/src/index.js";
 import {
   ActionPipeline,
   createFoundryKernel,
@@ -19,6 +20,7 @@ function testRuntime(options: {
   data?: FoundryDataRuntime;
 } = {}) {
   const observability = createNoopObservability();
+  const governance = new GovernanceRegistry();
   const actions = new ActionPipeline({
     observability,
     policies: options.policies,
@@ -36,6 +38,7 @@ function testRuntime(options: {
       }
     },
     observability,
+    governance,
     actions,
     data: options.data,
     services: {},
@@ -49,7 +52,7 @@ function testRuntime(options: {
     providedDependencies: ["foundation-core"]
   });
   runtime.modules = modules;
-  return { runtime, modules, actions, observability };
+  return { runtime, modules, actions, observability, governance };
 }
 
 test("module registry rejects duplicate modules", async () => {
@@ -393,4 +396,29 @@ test("module registry registers observability declarations before module registe
   assert.deepEqual(await observability.health.run(), { "module.health": { status: "ok" } });
   assert.deepEqual(await observability.diagnostics.collect(), { "module.diagnostics": { ready: true } });
   assert.deepEqual(events, ["health", "diagnostics"]);
+});
+
+test("module registry registers governance descriptors before module register", async () => {
+  const { modules, governance } = testRuntime();
+  const events: string[] = [];
+
+  await modules.register({
+    name: "governance-module",
+    governance: {
+      resources: [
+        {
+          key: "governance.sample",
+          module: "governance-module",
+          mutations: [{ type: "readonly" }]
+        }
+      ]
+    },
+    register() {
+      assert.ok(governance.get("governance.sample"));
+      events.push("register");
+    }
+  });
+
+  assert.deepEqual(events, ["register"]);
+  assert.equal(governance.get("governance.sample")?.module, "governance-module");
 });

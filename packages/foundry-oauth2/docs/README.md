@@ -1,6 +1,6 @@
 # OAuth2
 
-OAuth2 est une extension de Foundry Auth. Il gere les comptes externes lies a un utilisateur et peut aussi servir de methode de login quand la connexion l'autorise explicitement.
+OAuth2 est une extension de Foundry Auth. Il gere les comptes externes lies a un subject et peut aussi servir de methode de login quand la connexion l'autorise explicitement.
 
 ## Provider Instances
 
@@ -55,7 +55,7 @@ Les routes HTTP pretes a l'emploi exigent une redirect URI autorisee. Si aucune 
 ```ts
 interface OAuthConnection {
   id: string;
-  userId: string;
+  subject: { type: string; id: string };
   providerKey: string;
   providerType: string;
   providerUserId: string;
@@ -67,7 +67,9 @@ interface OAuthConnection {
 
 La contrainte logique est `providerKey + providerUserId`.
 
-Un utilisateur peut lier plusieurs comptes externes si `providerUserId` differe. Le meme compte externe ne peut pas etre reassigne silencieusement a un autre utilisateur pour la meme `providerKey`.
+Un subject peut lier plusieurs comptes externes si `providerUserId` differe. Le meme compte externe ne peut pas etre reassigne silencieusement a un autre subject pour la meme `providerKey`.
+
+Les routes Identity continuent a construire `{ type: "user", id: req.user.id }`. Le login OAuth2 n'emet une session Auth que pour un subject `user`, tant que le modele de session Auth reste user-based.
 
 `loginEnabled` est persiste. Une connexion OAuth2 peut donc etre autorisee pour lier un compte sans etre autorisee pour se connecter.
 

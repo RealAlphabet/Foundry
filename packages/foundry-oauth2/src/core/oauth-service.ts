@@ -5,6 +5,7 @@ import type {
   SecretCipher,
   SessionIssuer
 } from "foundry-auth";
+import type { SubjectReference } from "foundry-governance";
 import { UnauthorizedError } from "foundry-auth";
 import type { OAuthAuthorizationFlowRepository, OAuthConnectionRepository } from "./repositories.js";
 import type {
@@ -24,7 +25,7 @@ import type {
 } from "./oauth-policies.js";
 
 export interface CompleteOAuthInput {
-  actorId: EntityId;
+  subject: SubjectReference;
   providerKey: string;
   code: string;
   redirectUri: string;
@@ -146,7 +147,7 @@ export class OAuthService {
       throw new UnauthorizedError("OAuth flow actor mismatch");
     }
     return this.complete({
-      actorId: input.actorId,
+      subject: { type: "user", id: input.actorId },
       providerKey: input.providerKey,
       code: input.code,
       redirectUri: input.redirectUri,
@@ -180,7 +181,7 @@ export class OAuthService {
       profile.providerUserId
     );
 
-    if (existing && existing.userId !== input.actorId) {
+    if (existing && !sameSubject(existing.subject, input.subject)) {
       throw new ConflictError("OAuth account already linked");
     }
 
@@ -188,7 +189,7 @@ export class OAuthService {
       providerKey: strategy.providerKey,
       providerType: strategy.providerType,
       providerUserId: profile.providerUserId,
-      subject: { type: "user", id: input.actorId },
+      subject: input.subject,
       profile,
       metadata: input.metadata
     });
@@ -197,7 +198,7 @@ export class OAuthService {
     }
 
     const connection = await this.connectionRepository.create({
-      userId: input.actorId,
+      subject: input.subject,
       providerKey: strategy.providerKey,
       providerType: strategy.providerType,
       providerUserId: profile.providerUserId,
@@ -217,7 +218,7 @@ export class OAuthService {
         connectionId: connection.id,
         loginEnabled: connection.loginEnabled
       },
-      { actorId: input.actorId }
+      { actorId: input.subject.id }
     );
 
     return connection;
@@ -258,7 +259,7 @@ export class OAuthService {
       providerType: strategy.providerType,
       providerUserId: profile.providerUserId,
       connectionId: connection.id,
-      subject: { type: "user", id: connection.userId },
+      subject: connection.subject,
       profile,
       metadata: input.metadata
     });
@@ -266,8 +267,12 @@ export class OAuthService {
       throw new UnauthorizedError(policyDecision.message ?? policyDecision.reason);
     }
 
+    if (connection.subject.type !== "user") {
+      throw new UnauthorizedError("OAuth subject cannot be used for auth login");
+    }
+
     return this.sessionIssuer.issue({
-      subject: { type: "user", id: connection.userId },
+      subject: connection.subject,
       context: input.context,
       metadata: {
         providerKey: strategy.providerKey,
@@ -278,12 +283,12 @@ export class OAuthService {
     });
   }
 
-  list(userId: EntityId): Promise<OAuthConnection[]> {
-    return this.connections.list(userId);
+  list(subject: SubjectReference): Promise<OAuthConnection[]> {
+    return this.connections.list(subject);
   }
 
-  async disconnect(actorId: EntityId, connectionId: EntityId): Promise<void> {
-    return this.connections.disconnect(actorId, connectionId);
+  async disconnect(subject: SubjectReference, connectionId: EntityId): Promise<void> {
+    return this.connections.disconnect(subject, connectionId);
   }
 
   private async consumeFlow(input: CompleteOAuthFlowInput, kind: OAuthAuthorizationKind) {
@@ -351,8 +356,12 @@ export class OAuthService {
       ? decision.subject
       : { type: "user" as const, id: user!.id };
 
+    if (subject.type !== "user") {
+      throw new UnauthorizedError("OAuth subject cannot be used for auth login");
+    }
+
     const connection = await this.connectionRepository.create({
-      userId: subject.id,
+      subject,
       providerKey: input.strategy.providerKey,
       providerType: input.strategy.providerType,
       providerUserId: input.profile.providerUserId,
@@ -414,26 +423,26 @@ export class OAuthConnectionService {
     private readonly events: EventBus
   ) {}
 
-  list(userId: EntityId): Promise<OAuthConnection[]> {
-    return this.connections.listByUserId(userId);
+  list(subject: SubjectReference): Promise<OAuthConnection[]> {
+    return this.connections.listBySubject(subject);
   }
 
-  async enableLogin(userId: EntityId, connectionId: EntityId): Promise<OAuthConnection> {
-    return this.setLoginEnabled(userId, connectionId, true);
+  async enableLogin(subject: SubjectReference, connectionId: EntityId): Promise<OAuthConnection> {
+    return this.setLoginEnabled(subject, connectionId, true);
   }
 
-  async disableLogin(userId: EntityId, connectionId: EntityId): Promise<OAuthConnection> {
-    return this.setLoginEnabled(userId, connectionId, false);
+  async disableLogin(subject: SubjectReference, connectionId: EntityId): Promise<OAuthConnection> {
+    return this.setLoginEnabled(subject, connectionId, false);
   }
 
-  async disconnect(userId: EntityId, connectionId: EntityId): Promise<void> {
-    const connection = await this.requireOwnedConnection(userId, connectionId);
+  async disconnect(subject: SubjectReference, connectionId: EntityId): Promise<void> {
+    const connection = await this.requireOwnedConnection(subject, connectionId);
     await this.connections.delete(connection.id);
-    await this.events.emit("oauth.disconnected", { connectionId }, { actorId: userId });
+    await this.events.emit("oauth.disconnected", { connectionId }, { actorId: subject.id });
   }
 
-  async refresh(userId: EntityId, connectionId: EntityId): Promise<OAuthConnection> {
-    const connection = await this.requireOwnedConnection(userId, connectionId);
+  async refresh(subject: SubjectReference, connectionId: EntityId): Promise<OAuthConnection> {
+    const connection = await this.requireOwnedConnection(subject, connectionId);
     if (!connection.refreshTokenEncrypted) {
       throw new UnauthorizedError("OAuth connection has no refresh token");
     }
@@ -450,33 +459,37 @@ export class OAuthConnectionService {
     await this.events.emit(
       "oauth.refreshed",
       { connectionId: updated.id, providerKey: updated.providerKey },
-      { actorId: userId }
+      { actorId: subject.id }
     );
     return updated;
   }
 
   private async setLoginEnabled(
-    userId: EntityId,
+    subject: SubjectReference,
     connectionId: EntityId,
     enabled: boolean
   ): Promise<OAuthConnection> {
-    const connection = await this.requireOwnedConnection(userId, connectionId);
+    const connection = await this.requireOwnedConnection(subject, connectionId);
     const updated = await this.connections.setLoginEnabled(connection.id, enabled);
     await this.events.emit(
       enabled ? "oauth.login_enabled" : "oauth.login_disabled",
       { connectionId: updated.id, providerKey: updated.providerKey },
-      { actorId: userId }
+      { actorId: subject.id }
     );
     return updated;
   }
 
-  private async requireOwnedConnection(userId: EntityId, connectionId: EntityId): Promise<OAuthConnection> {
+  private async requireOwnedConnection(subject: SubjectReference, connectionId: EntityId): Promise<OAuthConnection> {
     const connection = await this.connections.findById(connectionId);
-    if (!connection || connection.userId !== userId) {
+    if (!connection || !sameSubject(connection.subject, subject)) {
       throw new NotFoundError("OAuth connection not found");
     }
     return connection;
   }
+}
+
+function sameSubject(left: SubjectReference, right: SubjectReference): boolean {
+  return left.type === right.type && left.id === right.id;
 }
 
 function randomToken(): string {

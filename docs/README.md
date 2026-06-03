@@ -31,6 +31,7 @@ Cet index est la porte d'entree. Les details vivent dans le package responsable.
 - [Foundry ACL](../packages/foundry-acl/README.md)
 - [Foundry Events](../packages/foundry-events/README.md)
 - [Foundry Observability](../packages/foundry-observability/README.md)
+- [Foundry Governance](../packages/foundry-governance/README.md)
 - [Foundry Business](../packages/foundry-business/README.md)
 - [Foundry Storage](../packages/foundry-storage/README.md)
 - [Business Client](../packages/foundry-business-client/README.md)

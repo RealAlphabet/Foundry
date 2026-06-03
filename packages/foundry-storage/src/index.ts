@@ -5,6 +5,7 @@ export * from "./core/provider.js";
 export * from "./core/repositories.js";
 export * from "./core/services.js";
 export * from "./core/types.js";
+export * from "./governance.js";
 export * from "./infrastructure/data/index.js";
 export * from "./infrastructure/local/index.js";
 export * from "./infrastructure/s3/index.js";

@@ -1,11 +1,12 @@
 import type { EntityId, ISODateString } from "foundry-auth";
+import type { SubjectReference } from "foundry-governance";
 
 export type OAuthProviderType = "google" | "discord" | (string & {});
 export type OAuthProviderKey = string & {};
 
 export interface OAuthConnection {
   id: EntityId;
-  userId: EntityId;
+  subject: SubjectReference;
   providerKey: OAuthProviderKey;
   providerType: OAuthProviderType;
   providerUserId: string;

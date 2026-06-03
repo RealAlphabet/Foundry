@@ -63,6 +63,7 @@ import {
   type AuthApiDependencies
 } from "./api/routes.js";
 import { authDataEntities } from "./entities.js";
+import { authGovernanceResources } from "./governance.js";
 import {
   createDataAuthRepositories,
   type DataAuthRepositories
@@ -187,6 +188,9 @@ export function createAuthModule(options: AuthModuleOptions): AuthModule {
     ],
     data: {
       entities: authDataEntities
+    },
+    governance: {
+      resources: authGovernanceResources
     },
     actions: createAuthActionDefinitions(options.actions),
     register(runtime: FoundryRuntime) {

@@ -1,4 +1,5 @@
 import type { EntityId } from "foundry-auth";
+import type { SubjectReference } from "foundry-governance";
 import type {
   OAuthAuthorizationFlow,
   OAuthAuthorizationKind,
@@ -8,7 +9,7 @@ import type {
 } from "./types.js";
 
 export interface NewOAuthConnection {
-  userId: EntityId;
+  subject: SubjectReference;
   providerKey: OAuthProviderKey;
   providerType: OAuthProviderType;
   providerUserId: string;
@@ -22,7 +23,7 @@ export interface OAuthConnectionRepository {
   create(input: NewOAuthConnection): Promise<OAuthConnection>;
   findById(id: EntityId): Promise<OAuthConnection | null>;
   findByProviderUser(providerKey: OAuthProviderKey, providerUserId: string): Promise<OAuthConnection | null>;
-  listByUserId(userId: EntityId): Promise<OAuthConnection[]>;
+  listBySubject(subject: SubjectReference): Promise<OAuthConnection[]>;
   updateTokens(id: EntityId, input: OAuthConnectionTokenUpdate): Promise<OAuthConnection>;
   setLoginEnabled(id: EntityId, enabled: boolean): Promise<OAuthConnection>;
   delete(id: EntityId): Promise<void>;

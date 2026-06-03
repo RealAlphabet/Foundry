@@ -6,6 +6,8 @@ export const businessActionNames = {
   productPurchase: "business.product.purchase",
   subscriptionCreate: "business.subscription.create",
   subscriptionRenew: "business.subscription.renew",
+  subscriptionCancelAtPeriodEnd: "business.subscription.cancel_at_period_end",
+  subscriptionCancel: "business.subscription.cancel",
   couponRedeem: "business.coupon.redeem",
   giftCardRedeem: "business.gift_card.redeem",
   ledgerTransactionCreate: "business.ledger.transaction.create"
@@ -29,6 +31,8 @@ export function createBusinessActionDefinitions(options: BusinessActionOptionsMa
     defineBusinessAction(businessActionNames.productPurchase, options),
     defineBusinessAction(businessActionNames.subscriptionCreate, options),
     defineBusinessAction(businessActionNames.subscriptionRenew, options),
+    defineBusinessAction(businessActionNames.subscriptionCancelAtPeriodEnd, options),
+    defineBusinessAction(businessActionNames.subscriptionCancel, options),
     defineBusinessAction(businessActionNames.couponRedeem, options),
     defineBusinessAction(businessActionNames.giftCardRedeem, options),
     defineBusinessAction(businessActionNames.ledgerTransactionCreate, options)

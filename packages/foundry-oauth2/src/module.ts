@@ -20,6 +20,7 @@ import {
   type OAuthProviderStrategy
 } from "./core/index.js";
 import { oauth2DataEntities } from "./entities.js";
+import { oauth2GovernanceResources } from "./governance.js";
 import { createDataOAuth2Repositories } from "./infrastructure/data/index.js";
 import { DiscordOAuthStrategy, GoogleOAuthStrategy, type OAuthClientConfig } from "./infrastructure/providers/index.js";
 import { createOAuth2Routes } from "./routes.js";
@@ -82,6 +83,9 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
     ],
     data: {
       entities: oauth2DataEntities
+    },
+    governance: {
+      resources: oauth2GovernanceResources
     },
     actions: createOAuth2ActionDefinitions(options.actions ?? oauth2ActionOptionsFromPolicies(options.actionPolicies)),
     register(runtime: FoundryRuntime) {

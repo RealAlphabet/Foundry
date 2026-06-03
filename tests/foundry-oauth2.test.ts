@@ -41,7 +41,7 @@ test("foundry-oauth2 module links lists and disconnects provider accounts", asyn
   assert.equal(authorizationUrl, "https://provider.example.test/authorize?state=state-1");
 
   const connection = await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "test",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth/callback"
@@ -50,15 +50,16 @@ test("foundry-oauth2 module links lists and disconnects provider accounts", asyn
   assert.equal(connection.providerType, "test");
   assert.equal(connection.providerUserId, "provider-user-1");
   assert.equal(connection.loginEnabled, false);
+  assert.deepEqual(connection.subject, userSubject(registered.user.id));
 
-  const enabled = await core.oauth2Module.services!.oauth.connections.enableLogin(registered.user.id, connection.id);
+  const enabled = await core.oauth2Module.services!.oauth.connections.enableLogin(userSubject(registered.user.id), connection.id);
   assert.equal(enabled.loginEnabled, true);
-  const disabled = await core.oauth2Module.services!.oauth.connections.disableLogin(registered.user.id, connection.id);
+  const disabled = await core.oauth2Module.services!.oauth.connections.disableLogin(userSubject(registered.user.id), connection.id);
   assert.equal(disabled.loginEnabled, false);
 
-  assert.equal((await core.oauth2Module.services!.oauth.connections.list(registered.user.id)).length, 1);
-  await core.oauth2Module.services!.oauth.connections.disconnect(registered.user.id, connection.id);
-  assert.equal((await core.oauth2Module.services!.oauth.connections.list(registered.user.id)).length, 0);
+  assert.equal((await core.oauth2Module.services!.oauth.connections.list(userSubject(registered.user.id))).length, 1);
+  await core.oauth2Module.services!.oauth.connections.disconnect(userSubject(registered.user.id), connection.id);
+  assert.equal((await core.oauth2Module.services!.oauth.connections.list(userSubject(registered.user.id))).length, 0);
 
   core.close();
 });
@@ -142,13 +143,13 @@ test("foundry-oauth2 login complete uses auth session issuer for linked accounts
   assert.equal(registered.status, "authenticated");
 
   await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "test",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth2/callback"
   });
-  const [connection] = await core.oauth2Module.services!.oauth.connections.list(registered.user.id);
-  await core.oauth2Module.services!.oauth.connections.enableLogin(registered.user.id, connection!.id);
+  const [connection] = await core.oauth2Module.services!.oauth.connections.list(userSubject(registered.user.id));
+  await core.oauth2Module.services!.oauth.connections.enableLogin(userSubject(registered.user.id), connection!.id);
 
   const loggedIn = await core.oauth2Module.services!.oauth.completeLogin({
     providerKey: "test",
@@ -286,13 +287,13 @@ test("foundry-oauth2 registry supports multiple instances of the same provider t
   });
 
   const loginConnection = await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "discord-login",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth2/callback"
   });
   const communityConnection = await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "discord-community",
     code: "code-2",
     redirectUri: "https://app.example.test/oauth2/callback"
@@ -304,7 +305,7 @@ test("foundry-oauth2 registry supports multiple instances of the same provider t
   assert.equal(communityConnection.providerType, "discord");
   assert.equal(communityConnection.providerKey, "discord-community");
   assert.equal(communityConnection.loginEnabled, false);
-  assert.equal((await core.oauth2Module.services!.oauth.connections.list(registered.user.id)).length, 2);
+  assert.equal((await core.oauth2Module.services!.oauth.connections.list(userSubject(registered.user.id))).length, 2);
 
   core.close();
 });
@@ -328,19 +329,19 @@ test("foundry-oauth2 allows multiple external accounts for one provider instance
   });
 
   await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "discord-community",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth2/callback"
   });
   await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "discord-community",
     code: "code-2",
     redirectUri: "https://app.example.test/oauth2/callback"
   });
 
-  const connections = await core.oauth2Module.services!.oauth.connections.list(registered.user.id);
+  const connections = await core.oauth2Module.services!.oauth.connections.list(userSubject(registered.user.id));
   assert.equal(connections.length, 2);
   assert.deepEqual(new Set(connections.map((connection) => connection.providerUserId)), new Set([
     "discord-user-1",
@@ -372,14 +373,14 @@ test("foundry-oauth2 rejects linking the same provider account to another user",
   });
 
   await core.oauth2Module.services!.oauth.complete({
-    actorId: first.user.id,
+    subject: userSubject(first.user.id),
     providerKey: "discord-login",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth2/callback"
   });
   await assert.rejects(
     () => core.oauth2Module.services!.oauth.complete({
-      actorId: second.user.id,
+      subject: userSubject(second.user.id),
       providerKey: "discord-login",
       code: "code-2",
       redirectUri: "https://app.example.test/oauth2/callback"
@@ -406,7 +407,7 @@ test("foundry-oauth2 login refuses linked accounts until login is enabled", asyn
   });
 
   await core.oauth2Module.services!.oauth.complete({
-    actorId: registered.user.id,
+    subject: userSubject(registered.user.id),
     providerKey: "test",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth2/callback"
@@ -448,14 +449,14 @@ test("foundry-oauth2 dedicated policies can deny linking and login", async () =>
 
   await assert.rejects(
     () => core.oauth2Module.services!.oauth.complete({
-      actorId: registered.user.id,
+      subject: userSubject(registered.user.id),
       providerKey: "test",
       code: "code-1",
       redirectUri: "https://app.example.test/oauth2/callback"
     }),
     /Link denied/
   );
-  assert.equal((await core.oauth2Module.services!.oauth.connections.list(registered.user.id)).length, 0);
+  assert.equal((await core.oauth2Module.services!.oauth.connections.list(userSubject(registered.user.id))).length, 0);
 
   core.close();
 
@@ -479,12 +480,12 @@ test("foundry-oauth2 dedicated policies can deny linking and login", async () =>
     password: "correct horse battery staple"
   });
   const connection = await loginCore.oauth2Module.services!.oauth.complete({
-    actorId: loginRegistered.user.id,
+    subject: userSubject(loginRegistered.user.id),
     providerKey: "test",
     code: "code-1",
     redirectUri: "https://app.example.test/oauth2/callback"
   });
-  await loginCore.oauth2Module.services!.oauth.connections.enableLogin(loginRegistered.user.id, connection.id);
+  await loginCore.oauth2Module.services!.oauth.connections.enableLogin(userSubject(loginRegistered.user.id), connection.id);
 
   await assert.rejects(
     () => loginCore.oauth2Module.services!.oauth.completeLogin({
@@ -560,7 +561,7 @@ test("foundry-oauth2 provisioning policy can link an unknown oauth account for l
   });
   assert.equal(loggedIn.status, "authenticated");
   assert.equal(loggedIn.user.id, targetUser.id);
-  const connections = await provisioningCore.oauth2Module.services!.oauth.connections.list(loggedIn.user.id);
+  const connections = await provisioningCore.oauth2Module.services!.oauth.connections.list(userSubject(loggedIn.user.id));
   assert.equal(connections.length, 1);
   assert.equal(connections[0]!.loginEnabled, true);
 
@@ -738,4 +739,8 @@ function sequenceProvider(
       };
     }
   };
+}
+
+function userSubject(id: string) {
+  return { type: "user", id };
 }

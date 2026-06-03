@@ -14,6 +14,7 @@ import { createStorageRoutes } from "./api/storage-routes.js";
 import type { StorageProvider } from "./core/provider.js";
 import type { StorageRepositories } from "./core/repositories.js";
 import { createStorageServices, type StorageServices } from "./core/services.js";
+import { storageGovernanceResources } from "./governance.js";
 import { storageDataEntities } from "./infrastructure/data/entities.js";
 import { LocalStorageProvider, type LocalStorageProviderOptions } from "./infrastructure/local/index.js";
 import { SQLiteStoragePersistence, type SQLiteStorageOptions } from "./infrastructure/sqlite/index.js";
@@ -75,6 +76,7 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
     data: {
       entities: storageDataEntities
     },
+    governance: { resources: storageGovernanceResources },
     actions: createStorageActionDefinitions(rawRepositories, options.actions ?? {}),
     policies: [
       {

@@ -8,6 +8,7 @@ import {
 } from "foundation-core";
 import { oauth2ActionNames, type OAuth2ActionName } from "./actions.js";
 import type { OAuthService } from "./core/index.js";
+import type { SubjectReference } from "foundry-governance";
 
 export interface OAuth2RoutesOptions {
   auth: AuthenticationService;
@@ -35,7 +36,7 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
       const result = await options.actions.run(
         oauth2ActionNames.connectionUse,
         actionContext(req, oauth2ActionNames.connectionUse, { type: "oauth2.connections" }),
-        () => options.oauth.connections.list(req.user!.id)
+        () => options.oauth.connections.list(userSubject(req.user!.id))
       );
       if (sendActionInterruption(res, result)) return;
       res.json({ connections: result });
@@ -50,7 +51,7 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
       const result = await options.actions.run(
         oauth2ActionNames.connectionDisconnect,
         actionContext(req, oauth2ActionNames.connectionDisconnect, { type: "oauth2.connection", id: connectionId }),
-        () => options.oauth.connections.disconnect(req.user!.id, connectionId)
+        () => options.oauth.connections.disconnect(userSubject(req.user!.id), connectionId)
       );
       if (sendActionInterruption(res, result)) return;
       res.status(204).end();
@@ -255,4 +256,8 @@ function routeParam(req: Request, name: string): string {
     throw new Error(`Missing route parameter: ${name}`);
   }
   return value;
+}
+
+function userSubject(userId: string): SubjectReference {
+  return { type: "user", id: userId };
 }

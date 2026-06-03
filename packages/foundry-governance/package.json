@@ -1,0 +1,13 @@
+{
+  "name": "foundry-governance",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-governance/src/index.js",
+  "types": "dist/packages/foundry-governance/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/packages/foundry-governance/src/index.d.ts",
+      "import": "./dist/packages/foundry-governance/src/index.js"
+    }
+  }
+}

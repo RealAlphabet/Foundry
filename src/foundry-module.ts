@@ -5,12 +5,14 @@ import type { AclResourceLoader, AclRule } from "foundry-acl";
 import type { PolicyDefinition } from "foundry-policy";
 import type { DiagnosticsProvider, FoundryObservability, HealthCheck } from "foundry-observability";
 import type { DataStore } from "foundry-data";
+import type { GovernanceRegistryPort, GovernanceResourceDescriptor } from "foundry-governance";
 
 export interface FoundryRuntime {
   app: Express;
   mount(path: string, router: Router): void;
   lifecycle: FoundryRuntimeLifecycle;
   observability: FoundryObservability;
+  governance: GovernanceRegistryPort;
   actions: ActionRunner;
   data?: FoundryRuntimeDataPort;
   services: Record<string, unknown>;
@@ -28,6 +30,7 @@ export interface FoundryModule {
   acl?: FoundryModuleAclDefinition;
   routes?: FoundryModuleRoutesDefinition;
   observability?: FoundryModuleObservabilityDefinition;
+  governance?: FoundryModuleGovernanceDefinition;
   workers?: readonly FoundryRuntimeWorker[];
   register(runtime: FoundryRuntime): void | Promise<void>;
 }
@@ -71,6 +74,10 @@ export interface FoundryModuleObservabilityDefinition {
   healthChecks?: readonly (string | HealthCheck)[];
   diagnostics?: readonly (string | DiagnosticsProvider)[];
   metrics?: readonly string[];
+}
+
+export interface FoundryModuleGovernanceDefinition {
+  resources?: readonly GovernanceResourceDescriptor[];
 }
 
 export interface FoundryRuntimeLifecycle {

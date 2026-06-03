@@ -55,7 +55,7 @@ test("foundation-core does not contain identity primitives", async () => {
 });
 
 test("cross-cutting packages do not import feature modules", async () => {
-  const packages = ["foundry-data", "foundry-policy", "foundry-acl", "foundry-observability"];
+  const packages = ["foundry-data", "foundry-policy", "foundry-acl", "foundry-observability", "foundry-governance"];
   const forbiddenModules = [
     "foundry-auth",
     "foundry-oauth2",
@@ -116,6 +116,27 @@ test("storage module does not expose hardcoded admin routes", async () => {
       if (pattern.test(source)) {
         violations.push(`${relative(file)} contains ${pattern.source}`);
       }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+test("oauth2 public model is subject based", async () => {
+  const files = [
+    path.join(root, "packages", "foundry-oauth2", "src", "core", "oauth.ts"),
+    path.join(root, "packages", "foundry-oauth2", "src", "core", "oauth-connection-repository.ts"),
+    path.join(root, "packages", "client", "src", "types.ts")
+  ];
+  const violations: string[] = [];
+
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    if (/\bOAuthConnection[\s\S]*?\buserId\s*:/.test(source)) {
+      violations.push(`${relative(file)} exposes OAuthConnection.userId`);
+    }
+    if (/\blistByUserId\b/.test(source)) {
+      violations.push(`${relative(file)} exposes listByUserId`);
     }
   }
 

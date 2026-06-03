@@ -161,13 +161,27 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
 
   router.post("/subscriptions/:id/cancel-at-period-end", auth, async (req, res, next) => {
     try {
-      res.json({ subscription: await services.subscriptions.cancelAtPeriodEnd(userSubject(req.user!.id), routeParam(req.params.id)) });
+      const subscriptionId = routeParam(req.params.id);
+      const subscription = await actions.run(
+        businessActionNames.subscriptionCancelAtPeriodEnd,
+        actionContext(req, businessActionNames.subscriptionCancelAtPeriodEnd, { type: "business.subscription", id: subscriptionId }),
+        () => services.subscriptions.cancelAtPeriodEnd(userSubject(req.user!.id), subscriptionId)
+      );
+      if (sendActionInterruption(res, subscription)) return;
+      res.json({ subscription });
     } catch (error) { next(error); }
   });
 
   router.post("/subscriptions/:id/cancel", auth, async (req, res, next) => {
     try {
-      res.json({ subscription: await services.subscriptions.cancelNow(userSubject(req.user!.id), routeParam(req.params.id)) });
+      const subscriptionId = routeParam(req.params.id);
+      const subscription = await actions.run(
+        businessActionNames.subscriptionCancel,
+        actionContext(req, businessActionNames.subscriptionCancel, { type: "business.subscription", id: subscriptionId }),
+        () => services.subscriptions.cancelNow(userSubject(req.user!.id), subscriptionId)
+      );
+      if (sendActionInterruption(res, subscription)) return;
+      res.json({ subscription });
     } catch (error) { next(error); }
   });
 

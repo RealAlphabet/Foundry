@@ -17,6 +17,7 @@ Le package racine `foundation-core` est volontairement un kernel : il orchestre 
 | `foundry-acl` | ACL/ABAC, resource loaders, rules | [docs](packages/foundry-acl/README.md) |
 | `foundry-events` | Contrats EventBus, outbox, dispatcher | [docs](packages/foundry-events/README.md) |
 | `foundry-observability` | Logger, metrics, tracer, health, diagnostics | [docs](packages/foundry-observability/README.md) |
+| `foundry-governance` | Descriptors declaratifs pour Admin, Privacy, mutations, transitions et ressources sensibles | [docs](packages/foundry-governance/README.md) |
 | `foundry-business` | Currencies, wallets, ledger, products, plans, subscriptions, coupons, gift cards | [docs](packages/foundry-business/README.md) |
 | `foundry-storage` | Buckets, objects, upload sessions, providers locaux/S3 compatibles | [docs](packages/foundry-storage/README.md) |
 | `@foundation/client` | Client HTTP Identity | [docs](packages/client/README.md) |
@@ -69,4 +70,5 @@ Commencez par [l'index documentation](docs/README.md). Les guides detailles sont
 - Les operations sensibles passent par `ActionPipeline`.
 - Les repositories sont abstraits derriere les packages metier.
 - `foundry-data` fournit les primitives de schema, migration et transaction sans supposer que tout moteur est SQL.
+- `foundry-governance` decrit ce qu'un module autorise a lire, modifier, transitionner, exporter ou anonymiser.
 - SQLite reste l'adapter local par defaut, pas une dependance du domaine.

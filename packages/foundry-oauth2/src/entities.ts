@@ -4,7 +4,7 @@ export const oauth2ConnectionEntity = defineEntity("oauth2.connection", {
   collection: "oauth2_connections",
   fields: {
     id: field.id(),
-    userId: field.text().indexed(),
+    subject: field.subjectRef().indexed(),
     providerKey: field.text().indexed(),
     providerType: field.text().indexed(),
     providerUserId: field.text().indexed(),
@@ -16,7 +16,7 @@ export const oauth2ConnectionEntity = defineEntity("oauth2.connection", {
     updatedAt: field.datetime().nullable(),
     disabledAt: field.datetime().nullable()
   },
-  indexes: [["userId"], ["providerKey", "providerUserId"], ["providerType"]]
+  indexes: [["subject"], ["providerKey", "providerUserId"], ["providerType"]]
 });
 
 export const oauth2AuthorizationFlowEntity = defineEntity("oauth2.authorization_flow", {

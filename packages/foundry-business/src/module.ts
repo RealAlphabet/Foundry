@@ -13,6 +13,7 @@ import type { PriceResolver } from "./core/price-resolution.js";
 import { businessActionOptionsFromPolicies, createBusinessActionDefinitions } from "./core/actions.js";
 import { createBusinessServices, type BusinessServices } from "./core/services.js";
 import { createBusinessRoutes } from "./api/business-routes.js";
+import { businessGovernanceResources } from "./governance.js";
 import { SQLiteBusinessPersistence, type SQLiteBusinessOptions } from "./infrastructure/sqlite/index.js";
 
 export interface BusinessModuleOptions {
@@ -37,6 +38,7 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
   const module: BusinessModule = {
     name: "foundry-business",
     actions: createBusinessActionDefinitions(options.actions ?? businessActionOptionsFromPolicies(options.actionPolicies)),
+    governance: { resources: businessGovernanceResources },
     register(runtime: FoundryRuntime) {
       const auth = runtime.services.auth as AuthenticationService | undefined;
       const events = runtime.services.events as EventBus | undefined;

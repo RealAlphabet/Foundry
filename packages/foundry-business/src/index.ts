@@ -11,6 +11,7 @@ export * from "./core/services.js";
 export * from "./core/standard-policies.js";
 export * from "./core/types.js";
 export * from "./core/wallet-resolution.js";
+export * from "./governance.js";
 export * from "./infrastructure/data/index.js";
 export * from "./infrastructure/sqlite/index.js";
 export * from "./module.js";

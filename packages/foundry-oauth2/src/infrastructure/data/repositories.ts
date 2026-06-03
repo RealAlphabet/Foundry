@@ -1,6 +1,7 @@
 import type { DataStore, EntityRecord } from "foundry-data";
 import { ConflictError } from "foundation-core";
 import type { EntityId } from "foundry-auth";
+import type { SubjectReference } from "foundry-governance";
 import type {
   NewOAuthConnection,
   OAuthAuthorizationFlow,
@@ -30,11 +31,11 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
   async create(input: NewOAuthConnection): Promise<OAuthConnection> {
     const existing = await this.findByProviderUser(input.providerKey, input.providerUserId);
     if (existing) {
-      if (existing.userId !== input.userId) {
+      if (!sameSubject(existing.subject, input.subject)) {
         throw new ConflictError("OAuth account already linked");
       }
       const record = await this.data.repo(oauth2ConnectionEntity).update(existing.id, {
-        userId: input.userId,
+        subject: input.subject,
         providerType: input.providerType,
         accessTokenEncrypted: input.accessTokenEncrypted,
         refreshTokenEncrypted: input.refreshTokenEncrypted ?? null,
@@ -47,7 +48,7 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
     }
 
     const record = await this.data.repo(oauth2ConnectionEntity).create({
-      userId: input.userId,
+      subject: input.subject,
       providerKey: input.providerKey,
       providerType: input.providerType,
       providerUserId: input.providerUserId,
@@ -75,9 +76,9 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
     return rows[0] ? mapConnectionRecord(rows[0]) : null;
   }
 
-  async listByUserId(userId: EntityId): Promise<OAuthConnection[]> {
+  async listBySubject(subject: SubjectReference): Promise<OAuthConnection[]> {
     const rows = await this.data.repo(oauth2ConnectionEntity).list({
-      where: { userId, disabledAt: { isNull: true } },
+      where: { subject, disabledAt: { isNull: true } },
       orderBy: [{ field: "createdAt", direction: "desc" }]
     });
     return rows.map(mapConnectionRecord);
@@ -115,7 +116,7 @@ type OAuthAuthorizationFlowRecord = EntityRecord<typeof oauth2AuthorizationFlowE
 function mapConnectionRecord(record: OAuthConnectionRecord): OAuthConnection {
   return {
     id: record.id,
-    userId: record.userId,
+    subject: record.subject,
     providerKey: record.providerKey,
     providerType: record.providerType,
     providerUserId: record.providerUserId,
@@ -125,6 +126,10 @@ function mapConnectionRecord(record: OAuthConnectionRecord): OAuthConnection {
     scopes: record.scopes,
     createdAt: record.createdAt
   };
+}
+
+function sameSubject(left: SubjectReference, right: SubjectReference): boolean {
+  return left.type === right.type && left.id === right.id;
 }
 
 function now(): string {

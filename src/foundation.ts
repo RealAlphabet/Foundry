@@ -22,6 +22,7 @@ import {
 } from "foundry-events";
 import { PolicyRegistry, type PolicyEngine } from "foundry-policy";
 import { createNoopObservability, type FoundryObservability } from "foundry-observability";
+import { GovernanceRegistry } from "foundry-governance";
 
 export interface FoundryKernelOptions {
   observability?: Partial<FoundryObservability>;
@@ -66,6 +67,7 @@ export interface FoundryKernel {
 
 export function createFoundryKernel(options: FoundryKernelOptions = {}): FoundryKernel {
   const observability = createNoopObservability(options.observability);
+  const governance = new GovernanceRegistry();
   const policyEngine = options.actions?.policies ?? new PolicyRegistry();
   const dataRuntime =
     options.data?.runtime ??
@@ -98,6 +100,7 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
     app,
     lifecycle,
     observability,
+    governance,
     actions,
     data: dataRuntime,
     services: {
