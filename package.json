@@ -9,6 +9,8 @@
     "packages/foundry-data",
     "packages/foundry-business",
     "packages/foundry-business-client",
+    "packages/foundry-storage",
+    "packages/foundry-storage-client",
     "packages/vue"
   ],
   "scripts": {

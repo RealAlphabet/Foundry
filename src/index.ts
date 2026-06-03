@@ -1,5 +1,6 @@
 export * from "./api/app.js";
 export * from "./api/middlewares/index.js";
+export * from "./core/actions/index.js";
 export * from "./core/repositories/index.js";
 export * from "./core/security/index.js";
 export * from "./core/services/index.js";

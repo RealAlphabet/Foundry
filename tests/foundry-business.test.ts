@@ -5,6 +5,22 @@ import { PersistentEventBus } from "../src/core/services/event-bus.js";
 import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
 import { SQLiteEventRepository } from "../src/infrastructure/sqlite/sqlite-event-repository.js";
 import {
+  businessCatalogEntities,
+  businessCommerceFlowEntities,
+  businessDataEntities,
+  businessLedgerEntities,
+  businessPossessionEntities,
+  businessPromotionEntities,
+  businessReliabilityEntities,
+  businessSubscriptionEntities,
+  createDataBusinessCatalogRepositories,
+  createDataBusinessCommerceFlowRepositories,
+  createDataBusinessLedgerRepositories,
+  createDataBusinessPossessionRepositories,
+  createDataBusinessPromotionRepositories,
+  createDataBusinessReadModelRepositories,
+  createDataBusinessReliabilityRepositories,
+  createDataBusinessSubscriptionRepositories,
   createBusinessServices,
   defineBusinessPolicy,
   formatAmount,
@@ -13,6 +29,7 @@ import {
   SQLiteBusinessPersistence,
   type SubjectReference
 } from "../packages/foundry-business/src/index.js";
+import { SQLiteDataStore } from "foundry-data";
 
 const user = (id = "user-1"): SubjectReference => ({ type: "user", id });
 
@@ -53,6 +70,307 @@ test("amount helpers parse and format minor units", () => {
   assert.equal(formatAmount("1000000000000000000", { decimals: 18 }, { trimTrailingZeros: true }), "1");
   assert.throws(() => parseAmount("10.999", { decimals: 2 }));
   assert.throws(() => parseAmount("1e18", { decimals: 0 }));
+});
+
+test("SQLiteBusinessPersistence fails on incompatible existing Business tables", () => {
+  const core = new SQLiteConnection({ path: ":memory:" });
+  core.db.exec(`
+    CREATE TABLE business_balances (
+      wallet_id TEXT NOT NULL,
+      currency_id TEXT NOT NULL,
+      amount TEXT NOT NULL,
+      PRIMARY KEY (wallet_id, currency_id)
+    );
+    INSERT INTO business_balances (wallet_id, currency_id, amount) VALUES ('legacy-wallet', 'credits', '10');
+  `);
+
+  assert.throws(() => new SQLiteBusinessPersistence(core.db));
+  core.close();
+});
+
+test("data-backed business catalog repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessCatalogEntities, ...businessPossessionEntities]);
+  const repos = createDataBusinessCatalogRepositories(data);
+
+  const currency = await repos.currencies.create({
+    code: "credits",
+    displayName: "Credits",
+    decimals: 0,
+    transferable: false
+  });
+  const price = await repos.prices.create({
+    key: "premium.monthly.usd",
+    currencyCode: "USD",
+    amount: "999",
+    decimals: 2,
+    active: true
+  });
+  const product = await repos.products.create({
+    key: "starter",
+    displayName: "Starter",
+    grants: [{ type: "currency", currencyId: currency.id, amount: "100" }]
+  });
+  const plan = await repos.plans.create({
+    key: "premium.monthly",
+    groupKey: "premium",
+    displayName: "Premium Monthly",
+    priceCurrencyId: currency.id,
+    priceAmount: "999",
+    durationDays: 30,
+    grants: [{ type: "entitlement", key: "Premium", durationDays: 30 }]
+  });
+
+  assert.equal((await repos.currencies.findByCode("credits"))?.id, currency.id);
+  assert.equal((await repos.prices.findByKey("premium.monthly.usd"))?.id, price.id);
+  assert.equal((await repos.products.findById(product.id))?.grants[0]?.type, "currency");
+  assert.equal((await repos.plans.findById(plan.id))?.groupKey, "premium");
+  assert.deepEqual((await repos.currencies.list()).map((item) => item.code), ["credits"]);
+  assert.deepEqual((await repos.prices.list()).map((item) => item.key), ["premium.monthly.usd"]);
+
+  data.close();
+});
+
+test("data-backed business ledger repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessLedgerEntities]);
+  const repos = createDataBusinessLedgerRepositories(data);
+
+  const wallet = await repos.wallets.create(user());
+  const first = await repos.ledger.transact({
+    transaction: { reason: "seed", idempotencyKey: "ledger-seed" },
+    entries: [{ walletId: wallet.id, currencyId: "credits", amount: "100" }]
+  });
+  const second = await repos.ledger.transact({
+    transaction: { reason: "seed", idempotencyKey: "ledger-seed" },
+    entries: [{ walletId: wallet.id, currencyId: "credits", amount: "100" }]
+  });
+
+  assert.equal(first.transaction.id, second.transaction.id);
+  assert.equal((await repos.wallets.listByOwner(user()))[0]?.id, wallet.id);
+  assert.deepEqual(await repos.ledger.listBalances(wallet.id), [{ walletId: wallet.id, currencyId: "credits", amount: "100" }]);
+  assert.equal((await repos.ledger.listTransactions())[0]?.id, first.transaction.id);
+  await assert.rejects(
+    () =>
+      repos.ledger.transact({
+        transaction: { reason: "overspend" },
+        entries: [{ walletId: wallet.id, currencyId: "credits", amount: "-101" }],
+        allowNegativeBalances: false
+      }),
+    /negative_balance_not_allowed/
+  );
+  assert.deepEqual(await repos.ledger.listBalancesByOwner(user()), [{ walletId: wallet.id, currencyId: "credits", amount: "100" }]);
+
+  data.close();
+});
+
+test("data-backed business possession repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessPossessionEntities]);
+  const repos = createDataBusinessPossessionRepositories(data);
+
+  const definition = await repos.inventory.createDefinition({
+    key: "badge",
+    displayName: "Badge",
+    stackable: false,
+    metadata: { color: "blue" }
+  });
+  const item = await repos.inventory.grant({
+    definitionId: definition.id,
+    owner: user(),
+    quantity: 1,
+    metadata: { source: "test" }
+  });
+  const entitlement = await repos.entitlements.grant({
+    key: "Premium",
+    subject: user(),
+    expiresAt: "2026-07-01T00:00:00.000Z"
+  });
+
+  assert.equal((await repos.inventory.findDefinitionById(definition.id))?.metadata.color, "blue");
+  assert.equal((await repos.inventory.listByOwner(user()))[0]?.id, item.id);
+  assert.equal((await repos.entitlements.listBySubject(user()))[0]?.id, entitlement.id);
+
+  await repos.entitlements.revoke(entitlement.id, "2026-06-03T00:00:00.000Z");
+  assert.equal((await repos.entitlements.listBySubject(user())).length, 0);
+
+  data.close();
+});
+
+test("data-backed business promotion repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessPromotionEntities]);
+  const repos = createDataBusinessPromotionRepositories(data);
+
+  const coupon = await repos.coupons.create({
+    code: "PROMO",
+    effects: [{ type: "grant", grants: [{ type: "entitlement", key: "Premium" }] }],
+    maxRedemptions: 2,
+    policies: { refs: [{ name: "coupon.max-redemptions-total", config: { limit: 2 } }] }
+  });
+  await repos.coupons.recordRedemption(coupon.id, user());
+  const updated = await repos.coupons.incrementRedemption(coupon.id);
+  const giftCard = await repos.giftCards.create({
+    code: "GIFT",
+    couponId: coupon.id,
+    prepaidValue: "500"
+  });
+
+  assert.equal((await repos.coupons.findByCode("PROMO"))?.id, coupon.id);
+  assert.equal(await repos.coupons.countRedemptions({ couponId: coupon.id, subject: user() }), 1);
+  assert.equal(updated.redeemedCount, 1);
+  assert.equal((await repos.giftCards.findByCode("GIFT"))?.prepaidValue, "500");
+  assert.equal((await repos.giftCards.markRedeemed(giftCard.id, "2026-06-03T12:00:00.000Z")).redeemedAt, "2026-06-03T12:00:00.000Z");
+
+  data.close();
+});
+
+test("data-backed business commerce flow repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessCommerceFlowEntities]);
+  const repos = createDataBusinessCommerceFlowRepositories(data);
+
+  const quote = await repos.quotes.create({
+    subject: user(),
+    productId: "product-1",
+    optionKey: "card",
+    requirements: [{ type: "payment.price", priceRef: "premium.monthly.usd" }],
+    amounts: [{ priceRef: "premium.monthly.usd", currencyCode: "USD", amount: "999", decimals: 2 }],
+    status: "open",
+    expiresAt: "2026-06-03T12:00:00.000Z"
+  });
+  const purchase = await repos.purchases.create({
+    subject: user(),
+    productId: "product-1",
+    optionKey: "card",
+    quoteId: quote.id,
+    status: "payment_required"
+  });
+
+  assert.equal((await repos.quotes.findById(quote.id))?.amounts[0]?.amount, "999");
+  assert.equal((await repos.purchases.findByQuoteId(quote.id))?.id, purchase.id);
+
+  const firstQuotePage = await repos.quotes.listBySubject(user(), { limit: 1 });
+  assert.equal(firstQuotePage.items[0]?.id, quote.id);
+  const firstPurchasePage = await repos.purchases.listBySubject(user(), { limit: 1 });
+  assert.equal(firstPurchasePage.items[0]?.id, purchase.id);
+
+  assert.equal((await repos.quotes.listOpenExpired("2026-06-03T12:00:00.000Z"))[0]?.id, quote.id);
+  assert.equal((await repos.quotes.updateStatus(quote.id, "expired")).status, "expired");
+  assert.equal(
+    (await repos.purchases.updateStatus(purchase.id, "completed", "2026-06-03T11:00:00.000Z")).completedAt,
+    "2026-06-03T11:00:00.000Z"
+  );
+
+  data.close();
+});
+
+test("data-backed business subscription repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessSubscriptionEntities]);
+  const repos = createDataBusinessSubscriptionRepositories(data);
+
+  const subscription = await repos.subscriptions.create({
+    subject: user(),
+    planId: "plan-1",
+    status: "active",
+    startsAt: "2026-06-03T10:00:00.000Z",
+    expiresAt: "2026-07-03T10:00:00.000Z",
+    cancelAtPeriodEnd: false
+  });
+
+  assert.equal((await repos.subscriptions.findById(subscription.id))?.status, "active");
+  assert.equal((await repos.subscriptions.listBySubject(user(), { limit: 1 })).items[0]?.id, subscription.id);
+  assert.equal((await repos.subscriptions.listActiveBySubject(user()))[0]?.id, subscription.id);
+  assert.equal((await repos.subscriptions.listActiveExpired("2026-07-03T10:00:00.000Z"))[0]?.id, subscription.id);
+
+  const cancelled = await repos.subscriptions.update({
+    id: subscription.id,
+    status: "cancelled",
+    cancelAtPeriodEnd: false,
+    cancelledAt: "2026-06-10T10:00:00.000Z"
+  });
+  assert.equal(cancelled.cancelledAt, "2026-06-10T10:00:00.000Z");
+  assert.equal((await repos.subscriptions.listActiveBySubject(user())).length, 0);
+
+  data.close();
+});
+
+test("data-backed business read models keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessDataEntities]);
+  const ledger = createDataBusinessLedgerRepositories(data);
+  const possession = createDataBusinessPossessionRepositories(data);
+  const subscriptions = createDataBusinessSubscriptionRepositories(data);
+  const promotions = createDataBusinessPromotionRepositories(data);
+  const reliability = createDataBusinessReliabilityRepositories(data);
+  const readModels = createDataBusinessReadModelRepositories(data);
+
+  const wallet = await ledger.wallets.create(user());
+  await ledger.ledger.transact({
+    transaction: { reason: "seed" },
+    entries: [{ walletId: wallet.id, currencyId: "credits", amount: "25" }]
+  });
+  await possession.entitlements.grant({ subject: user(), key: "Premium" });
+  await subscriptions.subscriptions.create({
+    subject: user(),
+    planId: "plan-1",
+    status: "active",
+    startsAt: "2026-06-03T00:00:00.000Z",
+    expiresAt: "2026-07-03T00:00:00.000Z",
+    cancelAtPeriodEnd: false
+  });
+  const coupon = await promotions.coupons.create({ code: "STATS", effects: [] });
+  await promotions.coupons.recordRedemption(coupon.id, user());
+  await reliability.outbox.append({
+    type: "business.policy.denied",
+    payload: { action: "product.purchase" },
+    actor: user()
+  });
+
+  assert.equal((await readModels.readModels.balancesByOwner(user()))[0]?.amount, "25");
+  assert.equal((await readModels.readModels.activeEntitlements(user()))[0]?.key, "Premium");
+  assert.equal((await readModels.readModels.activeSubscriptions(user()))[0]?.planId, "plan-1");
+  assert.equal((await readModels.readModels.couponStats(coupon.id)).redemptions, 1);
+  assert.equal((await readModels.readModels.diagnostics()).policyDenialsByAction["product.purchase"], 1);
+
+  data.close();
+});
+
+test("data-backed business reliability repositories keep Business-owned repository contracts", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  await data.migrate([...businessReliabilityEntities]);
+  const repos = createDataBusinessReliabilityRepositories(data);
+
+  const started = await repos.idempotency.create({
+    scope: "product.purchase:product-1:credits",
+    key: "request-1",
+    status: "started"
+  });
+  assert.equal(started.status, "started");
+  assert.equal((await repos.idempotency.find("product.purchase:product-1:credits", "request-1"))?.createdAt, started.createdAt);
+
+  const completed = await repos.idempotency.complete("product.purchase:product-1:credits", "request-1", "{\"ok\":true}");
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.responseJson, "{\"ok\":true}");
+
+  const first = await repos.outbox.append({
+    type: "business.policy.denied",
+    payload: { action: "product.purchase" },
+    actor: user()
+  });
+  const second = await repos.outbox.append({
+    type: "subscription.renewed",
+    payload: { subscriptionId: "sub-1" }
+  });
+
+  assert.equal(await repos.outbox.countPending(), 2);
+  assert.deepEqual((await repos.outbox.listPending(10)).map((event) => event.id), [first.id, second.id]);
+  await repos.outbox.markDispatched(first.id, "2026-06-03T12:00:00.000Z");
+  assert.equal(await repos.outbox.countPending(), 1);
+  assert.equal((await repos.outbox.listPending(10))[0]?.id, second.id);
+
+  data.close();
 });
 
 test("ledger transaction updates balances atomically", async () => {

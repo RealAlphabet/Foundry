@@ -1,5 +1,6 @@
 export * from "./database.js";
 export * from "./sqlite-auth-flow-manager.js";
+export * from "./sqlite-transaction-manager.js";
 export * from "./sqlite-backup-code-repository.js";
 export * from "./sqlite-event-repository.js";
 export * from "./sqlite-notification-repository.js";

@@ -135,6 +135,21 @@ export class SQLiteDataStore implements DataStore {
     });
   }
 
+  migrateSync(entities: EntityDefinition<string, EntityFields>[]): MigrationPlan {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.acquireMigrationLock();
+      const steps = entities.map((entity) => this.applyEntitySchema(entity, false));
+      this.releaseMigrationLock();
+      this.db.exec("COMMIT");
+      return { dryRun: false, direction: "up", steps };
+    } catch (error) {
+      this.releaseMigrationLock();
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   close(): void {
     this.db.close();
   }
@@ -699,7 +714,7 @@ class SQLiteEntityRepository<TEntity extends EntityDefinition<string, EntityFiel
       where,
       orderBy,
       limit: limit + 1
-    });
+    }, { internalFetch: true });
     const rows = this.store.db.prepare(built.sql).all(...built.params) as Record<string, unknown>[];
     const items = rows
       .slice(0, limit)
@@ -983,7 +998,8 @@ function inflateRow(
 function buildSelectSql(
   entity: EntityDefinition<string, EntityFields>,
   columns: ColumnDefinition[],
-  query: ListQuery<Record<string, unknown>>
+  query: ListQuery<Record<string, unknown>>,
+  options: { internalFetch?: boolean } = {}
 ): { sql: string; params: unknown[] } {
   const where = buildWhereSql(entity, columns, query.where);
   const orderBy = query.orderBy?.length ? query.orderBy : [];
@@ -996,7 +1012,7 @@ function buildSelectSql(
   const offsetSql = query.offset !== undefined ? " OFFSET ?" : "";
   const params = [...where.params];
   if (query.limit !== undefined) {
-    params.push(normalizeLimit(query.limit));
+    params.push(options.internalFetch ? normalizeInternalFetchLimit(query.limit) : normalizeLimit(query.limit));
   }
   if (query.offset !== undefined) {
     params.push(query.offset);
@@ -1151,6 +1167,13 @@ function defaultOrderBy(entity: EntityDefinition<string, EntityFields>): QueryOr
 function normalizeLimit(limit = 50): number {
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
     throw new DataValidationError("Query limit must be an integer between 1 and 500");
+  }
+  return limit;
+}
+
+function normalizeInternalFetchLimit(limit: number): number {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 501) {
+    throw new DataValidationError("Internal query fetch limit must be an integer between 1 and 501");
   }
   return limit;
 }

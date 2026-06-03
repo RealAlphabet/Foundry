@@ -9,6 +9,7 @@ import type {
   RequestContext,
   User
 } from "../types/index.js";
+import { ActionPipeline, type ActionRunner } from "../actions/index.js";
 import { toPublicSession } from "../types/session.js";
 import {
   assertPasswordPolicy,
@@ -71,98 +72,93 @@ export class AuthenticationService {
     private readonly events: EventBus,
     private readonly clock: Clock,
     private readonly security: AuthenticationSecurityPort = new NoopSecurityService(),
-    private readonly passwordPolicy: PasswordPolicy = new SimplePasswordPolicy()
+    private readonly passwordPolicy: PasswordPolicy = new SimplePasswordPolicy(),
+    private readonly actions: ActionRunner = new ActionPipeline({ security })
   ) {}
 
   async register(input: RegisterInput): Promise<AuthFlowResult> {
-    const interruption = await this.security.interruptIfNeeded("auth.register", {
+    const result = await this.actions.run("auth.register", {
       email: input.email,
       flowId: input.flowId,
       subjectKey: this.emailSubject("auth.register", input.email),
       ...input.context
-    });
-    if (interruption) {
-      return interruption;
-    }
+    }, async () => {
+      assertPasswordPolicy(
+        await this.passwordPolicy.validate({
+          password: input.password,
+          email: input.email,
+          username: input.username,
+          displayName: input.displayName
+        })
+      );
 
-    assertPasswordPolicy(
-      await this.passwordPolicy.validate({
-        password: input.password,
+      if (await this.users.findByEmail(input.email)) {
+        throw new ConflictError("Email already registered");
+      }
+
+      if (await this.users.findByUsername(input.username)) {
+        throw new ConflictError("Username already registered");
+      }
+
+      const user = await this.users.create({
         email: input.email,
         username: input.username,
-        displayName: input.displayName
-      })
-    );
-
-    if (await this.users.findByEmail(input.email)) {
-      throw new ConflictError("Email already registered");
-    }
-
-    if (await this.users.findByUsername(input.username)) {
-      throw new ConflictError("Username already registered");
-    }
-
-    const user = await this.users.create({
-      email: input.email,
-      username: input.username,
-      displayName: input.displayName,
-      avatarUrl: input.avatarUrl
-    });
-    const passwordHash = await this.passwords.hash(input.password);
-    await this.credentials.create(user.id, passwordHash);
-    await this.events.emit("user.created", { userId: user.id }, { actorId: user.id });
-
-    const result = await this.createSession(user, input.context);
-    if (input.flowId) {
-      await this.security.consumeFlow({
-        flowId: input.flowId,
-        action: "auth.register",
-        subjectKey: this.emailSubject("auth.register", input.email),
-        ...input.context
+        displayName: input.displayName,
+        avatarUrl: input.avatarUrl
       });
-    }
+      const passwordHash = await this.passwords.hash(input.password);
+      await this.credentials.create(user.id, passwordHash);
+      await this.events.emit("user.created", { userId: user.id }, { actorId: user.id });
+
+      return this.createSession(user, input.context);
+    }, { consumeFlowOnSuccess: true });
+
     return result;
   }
 
   async login(input: LoginInput): Promise<AuthFlowResult> {
-    const interruption = await this.security.interruptIfNeeded("auth.login.password", {
+    const result = await this.actions.run("auth.login.password", {
       email: input.email,
       flowId: input.flowId,
       subjectKey: this.emailSubject("auth.login.password", input.email),
       ...input.context
-    });
-    if (interruption) {
-      return interruption;
-    }
+    }, async () => {
+      const user = await this.users.findByEmail(input.email);
+      if (!user) {
+        throw new UnauthorizedError("Invalid credentials");
+      }
 
-    const user = await this.users.findByEmail(input.email);
-    if (!user) {
-      throw new UnauthorizedError("Invalid credentials");
-    }
+      const credential = await this.credentials.findByUserId(user.id);
+      const valid = credential
+        ? await this.passwords.verify(credential.passwordHash, input.password)
+        : false;
 
-    const credential = await this.credentials.findByUserId(user.id);
-    const valid = credential
-      ? await this.passwords.verify(credential.passwordHash, input.password)
-      : false;
+      if (!valid) {
+        throw new UnauthorizedError("Invalid credentials");
+      }
 
-    if (!valid) {
-      throw new UnauthorizedError("Invalid credentials");
-    }
+      return this.createSession(user, input.context);
+    }, { consumeFlowOnSuccess: true });
 
-    const result = await this.createSession(user, input.context);
-    if (input.flowId) {
-      await this.security.consumeFlow({
-        flowId: input.flowId,
-        action: "auth.login.password",
-        subjectKey: this.emailSubject("auth.login.password", input.email),
-        ...input.context
-      });
-    }
     return result;
   }
 
   completeChallenge(input: CompleteSecurityChallengeInput): Promise<CompleteSecurityChallengeResult> {
-    return this.security.completeChallenge(input);
+    return this.actions.run(
+      `auth.flow.complete:${input.type}`,
+      {
+        flowId: input.flowId,
+        userId: input.userId,
+        actorId: input.actorId,
+        sessionId: input.sessionId,
+        email: input.email,
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+        metadata: input.metadata
+      },
+      () => this.security.completeChallenge(input),
+      { security: false }
+    ) as Promise<CompleteSecurityChallengeResult>;
   }
 
   async authenticate(token: string): Promise<AuthenticatedPrincipal> {
@@ -194,26 +190,28 @@ export class AuthenticationService {
   }
 
   async revokeSession(actorId: string, sessionId: string): Promise<PublicSession> {
-    const interruption = await this.security.interruptIfNeeded("auth.session.revoke", {
+    const result = await this.actions.run("auth.session.revoke", {
       actorId,
       sessionId
+    }, async () => {
+      const current = await this.sessions.findById(sessionId);
+      if (!current || current.userId !== actorId) {
+        throw new NotFoundError("Session not found");
+      }
+
+      const session = await this.sessions.revoke(sessionId, this.clock.now().toISOString());
+      await this.events.emit("session.revoked", { sessionId }, { actorId });
+      return toPublicSession(session);
     });
-    if (interruption) {
+
+    if ("status" in result) {
       throw new UnauthorizedError(
-        interruption.status === "blocked"
-          ? interruption.message ?? "Security policy blocked the request"
+        result.status === "blocked"
+          ? result.message ?? "Security policy blocked the request"
           : "Security challenge required"
       );
     }
-
-    const current = await this.sessions.findById(sessionId);
-    if (!current || current.userId !== actorId) {
-      throw new NotFoundError("Session not found");
-    }
-
-    const session = await this.sessions.revoke(sessionId, this.clock.now().toISOString());
-    await this.events.emit("session.revoked", { sessionId }, { actorId });
-    return toPublicSession(session);
+    return result;
   }
 
   private async createSession(user: User, context?: RequestContext): Promise<AuthResult> {

@@ -26,6 +26,12 @@
       ],
       "foundry-business-client": [
         "packages/foundry-business-client/src/index.ts"
+      ],
+      "foundry-storage": [
+        "packages/foundry-storage/src/index.ts"
+      ],
+      "foundry-storage-client": [
+        "packages/foundry-storage-client/src/index.ts"
       ]
     },
     "declaration": true,

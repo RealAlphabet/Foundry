@@ -9,6 +9,7 @@ Foundation Core dispose maintenant de :
 - une architecture separee domaine / services / repositories / infrastructure / API ;
 - un MVP SQLite isole dans `src/infrastructure/sqlite` ;
 - un SDK client `@foundation/client` ;
+- un action pipeline Core expose via `foundry.actions` et `runtime.actions` ;
 - un moteur de security policies par action ;
 - des `SecurityCheck` composables ;
 - un rate limit token bucket ;
@@ -62,10 +63,9 @@ Ordre recommande :
 
 1. valider les specs comme contrat de migration ;
 2. stabiliser `foundry-data` avec SQLite, transactions et tests de contrat ;
-3. introduire l'action pipeline dans le kernel ;
-4. extraire policy et observability en packages transversaux ;
-5. extraire auth et oauth2 sans casser les checks existants ;
-6. migrer progressivement Business sur `foundry-data` et l'action pipeline ;
+3. extraire policy et observability en packages transversaux ;
+4. extraire auth et oauth2 sans casser les checks existants ;
+5. migrer progressivement Business sur `foundry-data` et l'action pipeline ;
 7. construire Storage sur ces contrats ;
 8. garder Admin hors des modules metier, comme couche d'operation.
 

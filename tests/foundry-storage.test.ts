@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ActionPipeline,
+  ConflictError
+} from "../src/index.js";
+import {
+  createStorageServices,
+  LocalStorageProvider,
+  SQLiteStoragePersistence,
+  type ProviderDownload,
+  type ProviderObject,
+  type ProviderUpload,
+  type StorageProvider,
+  type StorageProviderCompleteUploadInput,
+  type StorageProviderCreateDownloadInput,
+  type StorageProviderCreateUploadInput,
+  type StorageProviderDeleteObjectInput,
+  type SubjectReference
+} from "../packages/foundry-storage/src/index.js";
+import { FoundryStorageClient } from "../packages/foundry-storage-client/src/index.js";
+
+const user = (id = "user-1"): SubjectReference => ({ type: "user", id });
+
+class FakeStorageProvider implements StorageProvider {
+  readonly name = "fake";
+  readonly deleted: string[] = [];
+  nextSize = 12;
+  nextContentType = "text/plain";
+  failComplete = false;
+
+  async createUpload(input: StorageProviderCreateUploadInput): Promise<ProviderUpload> {
+    return {
+      provider: this.name,
+      uploadUrl: `/fake/${input.objectKey}`,
+      method: "PUT",
+      expiresAt: input.expiresAt,
+      providerSession: {
+        providerKey: `${input.bucketKey}/${input.objectKey}`,
+        contentType: input.contentType,
+        checksum: input.checksum
+      }
+    };
+  }
+
+  async completeUpload(input: StorageProviderCompleteUploadInput): Promise<ProviderObject> {
+    if (this.failComplete) throw new Error("provider_failed");
+    return {
+      provider: this.name,
+      providerKey: input.providerSession.providerKey as string,
+      size: this.nextSize,
+      contentType: input.contentType ?? this.nextContentType,
+      checksum: input.checksum
+    };
+  }
+
+  async createDownload(input: StorageProviderCreateDownloadInput): Promise<ProviderDownload> {
+    return {
+      provider: this.name,
+      url: `/fake/download/${input.providerKey}`,
+      method: "GET",
+      expiresAt: input.expiresAt
+    };
+  }
+
+  async deleteObject(input: StorageProviderDeleteObjectInput): Promise<void> {
+    this.deleted.push(input.providerKey);
+  }
+}
+
+function setup() {
+  const persistence = new SQLiteStoragePersistence({ path: ":memory:" });
+  const provider = new FakeStorageProvider();
+  const services = createStorageServices(persistence, { provider });
+  return { persistence, provider, services };
+}
+
+test("storage services create upload sessions and complete objects", async () => {
+  const { persistence, provider, services } = setup();
+  try {
+    await services.buckets.create({
+      key: "avatars",
+      uploadPolicy: { maxSizeBytes: 100, allowedContentTypes: ["text/plain"] }
+    });
+
+    const upload = await services.objects.createUpload(user(), {
+      bucketKey: "avatars",
+      objectKey: "users/user-1/avatar.txt",
+      size: 12,
+      contentType: "text/plain",
+      metadata: { source: "test" }
+    });
+    assert.equal(upload.session.status, "pending");
+    assert.equal(upload.upload.method, "PUT");
+
+    const object = await services.objects.completeUpload(user(), {
+      uploadSessionId: upload.session.id,
+      size: 12,
+      contentType: "text/plain"
+    });
+    assert.equal(object.owner.id, "user-1");
+    assert.equal(object.key, "users/user-1/avatar.txt");
+
+    const listed = await services.objects.list(user());
+    assert.equal(listed.items.length, 1);
+
+    const download = await services.objects.download(user(), object.id);
+    assert.equal(download.download.provider, provider.name);
+  } finally {
+    persistence.close();
+  }
+});
+
+test("storage complete upload rolls back metadata when provider size mismatches", async () => {
+  const { persistence, provider, services } = setup();
+  try {
+    await services.buckets.create({ key: "media" });
+    const upload = await services.objects.createUpload(user(), {
+      bucketKey: "media",
+      objectKey: "clip.txt",
+      size: 10
+    });
+    provider.nextSize = 9;
+
+    await assert.rejects(
+      () => services.objects.completeUpload(user(), { uploadSessionId: upload.session.id }),
+      /size does not match/
+    );
+    assert.equal((await services.objects.list(user())).items.length, 0);
+  } finally {
+    persistence.close();
+  }
+});
+
+test("storage action definitions use module transaction manager", async () => {
+  const { persistence, services } = setup();
+  try {
+    const events: string[] = [];
+    const actionManager = {
+      async run<T>(work: () => Promise<T> | T): Promise<T> {
+        events.push("storage:start");
+        const result = await persistence.transactions.run(() => work());
+        events.push("storage:end");
+        return result;
+      }
+    };
+    const pipeline = new ActionPipeline({
+      transactionManager: {
+        async run(work) {
+          events.push("global");
+          return work();
+        }
+      }
+    });
+    pipeline.register({
+      name: "storage.bucket.create",
+      transaction: "required",
+      transactionManager: actionManager
+    });
+
+    const result = await pipeline.run("storage.bucket.create", { userId: "admin" }, () =>
+      services.buckets.create({ key: "exports" })
+    );
+    assert.equal("key" in result && result.key, "exports");
+    assert.deepEqual(events, ["storage:start", "storage:end"]);
+  } finally {
+    persistence.close();
+  }
+});
+
+test("storage service transaction rolls back duplicate bucket creation", async () => {
+  const { persistence, services } = setup();
+  try {
+    await services.buckets.create({ key: "duplicates" });
+    await assert.rejects(() => services.buckets.create({ key: "duplicates" }), ConflictError);
+    assert.equal((await services.buckets.list()).length, 1);
+  } finally {
+    persistence.close();
+  }
+});
+
+test("local storage provider blocks path traversal provider keys", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foundry-storage-"));
+  try {
+    const provider = new LocalStorageProvider({ rootPath: root });
+    await assert.rejects(
+      () => provider.createDownload({ providerKey: "../secret", expiresAt: new Date(Date.now() + 1000).toISOString() }),
+      /Invalid local storage provider key/
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("storage client uploads bytes to provider URL and completes session", async () => {
+  const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
+  const client = new FoundryStorageClient({
+    baseUrl: "http://localhost:3000",
+    token: "token",
+    fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method, body: init?.body });
+      if (String(url).endsWith("/storage/uploads")) {
+        return jsonResponse({
+          session: { id: "upload-1" },
+          upload: { uploadUrl: "/storage/_local/uploads/upload-1", method: "PUT", headers: { "content-type": "text/plain" } }
+        });
+      }
+      if (String(url).includes("/storage/_local/uploads/upload-1")) {
+        return emptyResponse();
+      }
+      if (String(url).endsWith("/storage/uploads/upload-1/complete")) {
+        return jsonResponse({ id: "object-1" });
+      }
+      return jsonResponse({});
+    }) as typeof fetch
+  });
+
+  const upload = await client.uploads.create({ bucketKey: "avatars", objectKey: "avatar.txt" });
+  await client.uploads.uploadBytes(upload.upload, "hello");
+  const object = await client.uploads.complete(upload.session.id);
+
+  assert.equal(object.id, "object-1");
+  assert.equal(calls[1]!.url, "http://localhost:3000/storage/_local/uploads/upload-1");
+  assert.equal(calls[1]!.method, "PUT");
+  assert.equal(calls[1]!.body, "hello");
+});
+
+function jsonResponse(value: unknown): Response {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { "content-type": "application/json" }
+  });
+}
+
+function emptyResponse(): Response {
+  return new Response(null, { status: 204 });
+}

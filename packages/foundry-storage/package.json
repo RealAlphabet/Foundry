@@ -1,0 +1,12 @@
+{
+  "name": "foundry-storage",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-storage/src/index.js",
+  "types": "dist/packages/foundry-storage/src/index.d.ts",
+  "private": true,
+  "dependencies": {
+    "foundry-data": "file:../foundry-data",
+    "foundation-core": "file:../.."
+  }
+}

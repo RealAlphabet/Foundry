@@ -5,6 +5,8 @@ import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
 import { SQLiteAuthFlowManager } from "../src/infrastructure/sqlite/sqlite-auth-flow-manager.js";
 import { SQLiteRateLimitStore } from "../src/infrastructure/sqlite/sqlite-rate-limit-store.js";
 import {
+  ActionPipeline,
+  ActionPipelineError,
   MemoryAuthFlowManager,
   PasskeyChallengeVerifier,
   PasskeyService,
@@ -12,6 +14,205 @@ import {
 } from "../src/index.js";
 import { FlowConcurrencyCheck } from "../src/core/security/flow-concurrency.js";
 import { MemoryRateLimitStore } from "../src/infrastructure/security/memory-rate-limit-store.js";
+
+test("action pipeline returns challenges without running the handler", async () => {
+  const events: string[] = [];
+  const pipeline = new ActionPipeline({
+    security: {
+      async interruptIfNeeded() {
+        return {
+          status: "challenge_required",
+          flowId: "flow-1",
+          challenges: [{ type: "captcha", provider: "turnstile" }],
+          expiresAt: "2026-06-03T12:00:00.000Z"
+        };
+      },
+      async consumeFlow() {
+        events.push("consume");
+      }
+    },
+    hooks: {
+      beforeAction: () => events.push("before"),
+      onChallenge: () => events.push("challenge"),
+      afterAction: () => events.push("after")
+    }
+  });
+
+  const result = await pipeline.run("auth.login.password", { email: "Ada@Example.com" }, () => {
+    events.push("handler");
+    return "authenticated";
+  });
+
+  assert.deepEqual(events, ["before", "challenge", "after"]);
+  assert.deepEqual(result, {
+    status: "challenge_required",
+    flowId: "flow-1",
+    challenges: [{ type: "captcha", provider: "turnstile" }],
+    expiresAt: "2026-06-03T12:00:00.000Z"
+  });
+});
+
+test("action pipeline wraps required transactions and consumes completed flows", async () => {
+  const events: string[] = [];
+  const pipeline = new ActionPipeline({
+    security: {
+      async interruptIfNeeded() {
+        return null;
+      },
+      async consumeFlow(input) {
+        events.push(`consume:${input.flowId}:${input.action}:${input.subjectKey}`);
+      }
+    },
+    transactionManager: {
+      async run(work) {
+        events.push("tx:start");
+        const result = await work();
+        events.push("tx:end");
+        return result;
+      }
+    },
+    hooks: {
+      beforeAction: () => events.push("before"),
+      onCommitted: () => events.push("committed"),
+      afterAction: () => events.push("after")
+    }
+  });
+  pipeline.register({
+    name: "security.backupCodes.regenerate",
+    transaction: "required",
+    consumeFlowOnSuccess: true
+  });
+
+  const result = await pipeline.run(
+    "security.backupCodes.regenerate",
+    { flowId: "flow-1", subjectKey: "user:user-1" },
+    () => {
+      events.push("handler");
+      return "regenerated";
+    }
+  );
+
+  assert.equal(result, "regenerated");
+  assert.deepEqual(events, [
+    "before",
+    "tx:start",
+    "handler",
+    "tx:end",
+    "consume:flow-1:security.backupCodes.regenerate:user:user-1",
+    "committed",
+    "after"
+  ]);
+});
+
+test("action pipeline forwards target and request context to security checks", async () => {
+  let seenInput: Record<string, unknown> | undefined;
+  const pipeline = new ActionPipeline({
+    security: {
+      async interruptIfNeeded(_action, input) {
+        seenInput = input;
+        return null;
+      },
+      async consumeFlow() {}
+    }
+  });
+
+  await pipeline.run(
+    "storage.object.download",
+    {
+      userId: "user-1",
+      target: { type: "storage.object", id: "object-1" },
+      request: { method: "GET", path: "/storage/objects/object-1/download", route: "/objects/:id/download" }
+    },
+    () => "downloaded"
+  );
+
+  assert.deepEqual(seenInput?.target, { type: "storage.object", id: "object-1" });
+  assert.deepEqual(seenInput?.request, {
+    method: "GET",
+    path: "/storage/objects/object-1/download",
+    route: "/objects/:id/download"
+  });
+});
+
+test("action pipeline resolves transaction managers per action before global", async () => {
+  const events: string[] = [];
+  const globalManager = {
+    async run<T>(work: () => Promise<T> | T): Promise<T> {
+      events.push("global:start");
+      const result = await work();
+      events.push("global:end");
+      return result;
+    }
+  };
+  const actionManager = {
+    async run<T>(work: () => Promise<T> | T): Promise<T> {
+      events.push("action:start");
+      const result = await work();
+      events.push("action:end");
+      return result;
+    }
+  };
+  const pipeline = new ActionPipeline({ transactionManager: globalManager });
+  pipeline.register({
+    name: "storage.object.delete",
+    transaction: "required",
+    transactionManager: actionManager
+  });
+
+  const result = await pipeline.run("storage.object.delete", {}, () => {
+    events.push("handler");
+    return "deleted";
+  });
+
+  assert.equal(result, "deleted");
+  assert.deepEqual(events, ["action:start", "handler", "action:end"]);
+});
+
+test("action pipeline supports run-level transaction manager overrides", async () => {
+  const events: string[] = [];
+  const pipeline = new ActionPipeline({
+    transactionManager: {
+      async run(work) {
+        events.push("global");
+        return work();
+      }
+    }
+  });
+
+  await pipeline.run(
+    "business.ledger.adjust",
+    {},
+    () => {
+      events.push("handler");
+      return "adjusted";
+    },
+    {
+      transaction: "required",
+      transactionManager: {
+        async run(work) {
+          events.push("run:start");
+          const result = await work();
+          events.push("run:end");
+          return result;
+        }
+      }
+    }
+  );
+
+  assert.deepEqual(events, ["run:start", "handler", "run:end"]);
+});
+
+test("action pipeline fails required transactions without a transaction manager", async () => {
+  const pipeline = new ActionPipeline();
+  pipeline.register({ name: "business.ledger.adjust", transaction: "required" });
+
+  await assert.rejects(
+    () => pipeline.run("business.ledger.adjust", {}, () => "never"),
+    (error) =>
+      error instanceof ActionPipelineError &&
+      error.code === "action_transaction_required"
+  );
+});
 
 test("rate limit consumeMany blocks without consuming successful buckets", async () => {
   const store = new MemoryRateLimitStore();

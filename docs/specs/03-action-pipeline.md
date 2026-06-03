@@ -16,6 +16,48 @@ runtime.actions.run("business.product.purchase", context, async () => {
 });
 ```
 
+## Etat implementation
+
+Le pipeline Core existe dans :
+
+```txt
+src/core/actions
+```
+
+Exports principaux :
+
+```ts
+ActionPipeline
+ActionPipelineError
+ActionRunner
+ActionDefinition
+ActionCheck
+ActionHooks
+```
+
+`createFoundationCore(...)` expose maintenant :
+
+```ts
+foundry.actions.run(...)
+```
+
+et les modules recoivent :
+
+```ts
+runtime.actions
+```
+
+Auth passe deja par le pipeline pour :
+
+```txt
+auth.register
+auth.login.password
+auth.session.revoke
+auth.flow.complete:<type>
+```
+
+`SecurityService` reste responsable des flows et des verifiers de challenges. L'action pipeline orchestre l'action nommee, les hooks, les checks, la transaction, l'observabilite et la consommation du flow apres succes.
+
 ## Action context
 
 ```ts
@@ -80,6 +122,34 @@ Si `required`, le data layer doit fournir une vraie garantie transactionnelle.
 
 Si l'adapter data ne le permet pas, l'action doit echouer au demarrage ou a l'appel avec une erreur claire.
 
+Le pipeline supporte deux niveaux de transaction manager :
+
+```ts
+new ActionPipeline({
+  transactionManager: coreTransactionManager
+});
+
+runtime.actions.register({
+  name: "storage.object.delete",
+  transaction: "required",
+  transactionManager: storageTransactionManager
+});
+```
+
+Resolution :
+
+```txt
+1. transactionManager passe a run(...)
+2. transactionManager de l'action enregistree
+3. transactionManager global du pipeline
+4. si transaction = required -> erreur action_transaction_required
+5. si transaction = optional -> execution sans transaction
+```
+
+`createFoundationCore(...)` branche un transaction manager SQLite global pour les actions Core.
+
+Les modules qui possedent leur propre data store doivent declarer leur transaction manager par action.
+
 ## Routes et services
 
 Une route ne doit pas appeler directement une mutation critique non protegee.
@@ -124,7 +194,9 @@ Pas de secrets dans les logs ou metrics.
 
 ## Migration depuis l'etat actuel
 
-Business a des services et routes.
+Auth utilise maintenant l'action pipeline.
+
+Business a encore des services et routes.
 
 Prochaine etape :
 

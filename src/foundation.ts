@@ -1,5 +1,6 @@
 import { createApp } from "./api/app.js";
 import type { FoundryModule, FoundryRuntime } from "./foundry-module.js";
+import { ActionPipeline, type ActionDefinition } from "./core/actions/index.js";
 import { createNoopObservability, type FoundryObservability } from "./core/observability.js";
 import {
   AuthenticationService,
@@ -46,6 +47,7 @@ import {
   SQLitePasskeyRepository,
   SQLiteRateLimitStore,
   SQLiteSessionRepository,
+  SQLiteActionTransactionManager,
   SQLiteTotpSecretRepository,
   SQLiteUserRepository
 } from "./infrastructure/sqlite/index.js";
@@ -54,6 +56,9 @@ export interface FoundationCoreOptions {
   databasePath: string;
   encryptionKey: Buffer;
   observability?: Partial<FoundryObservability>;
+  actions?: {
+    definitions?: ActionDefinition[];
+  };
   security?: {
     policies?: SecurityPolicyMap;
     registry?: SecurityPolicyRegistry;
@@ -86,6 +91,7 @@ export function createFoundationCore(options: FoundationCoreOptions) {
   const rateLimits = new SQLiteRateLimitStore(sqlite.db);
   const backupCodes = new SQLiteBackupCodeRepository(sqlite.db);
   const passkeys = new SQLitePasskeyRepository(sqlite.db);
+  const actionTransactions = new SQLiteActionTransactionManager(sqlite.db);
 
   const eventBus = new PersistentEventBus(events);
   const cipher = new AesGcmSecretCipher(options.encryptionKey);
@@ -127,6 +133,22 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     options.passwordPolicy && "validate" in options.passwordPolicy
       ? options.passwordPolicy
       : new SimplePasswordPolicy(options.passwordPolicy);
+  const actions = new ActionPipeline({
+    observability,
+    security,
+    transactionManager: actionTransactions,
+    definitions: [
+      { name: "auth.register", consumeFlowOnSuccess: true },
+      { name: "auth.login.password", consumeFlowOnSuccess: true },
+      { name: "auth.session.revoke" },
+      { name: "auth.flow.complete", security: false },
+      { name: "auth.flow.complete:captcha", security: false },
+      { name: "auth.flow.complete:totp", security: false },
+      { name: "auth.flow.complete:backup_code", security: false },
+      { name: "auth.flow.complete:passkey", security: false },
+      ...(options.actions?.definitions ?? [])
+    ]
+  });
   const auth = new AuthenticationService(
     users,
     credentials,
@@ -136,7 +158,8 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     eventBus,
     new SystemClock(),
     security,
-    passwordPolicy
+    passwordPolicy,
+    actions
   );
 
   const registry = new OAuthProviderRegistry();
@@ -166,7 +189,8 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     passkeys: passkeyService,
     notifications: notificationService,
     events: eventBus,
-    security
+    security,
+    actions
   };
   const runtimeRepositories = {
     users,
@@ -179,11 +203,13 @@ export function createFoundationCore(options: FoundationCoreOptions) {
     authFlows,
     rateLimits,
     backupCodes,
-    passkeys
+    passkeys,
+    actionTransactions
   };
   const runtime: FoundryRuntime = {
     app,
     observability,
+    actions,
     services: runtimeServices,
     repositories: runtimeRepositories,
     mount(path, router) {
@@ -198,6 +224,7 @@ export function createFoundationCore(options: FoundationCoreOptions) {
       return module.register(runtime);
     },
     repositories: runtimeRepositories,
-    services: runtimeServices
+    services: runtimeServices,
+    actions
   };
 }

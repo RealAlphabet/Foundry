@@ -76,6 +76,8 @@ export interface SecurityContext extends RequestContext {
   sessionId?: string;
   userId?: string;
   email?: string;
+  target?: SecurityTarget;
+  request?: SecurityRequest;
   flow?: AuthFlow;
   completedChallenges: CompletedSecurityChallenge[];
   metadata: Record<string, unknown>;
@@ -89,8 +91,21 @@ export interface SecurityContextInput extends RequestContext {
   sessionId?: string;
   userId?: string;
   email?: string;
+  target?: SecurityTarget;
+  request?: SecurityRequest;
   payload?: unknown;
   metadata?: Record<string, unknown>;
+}
+
+export interface SecurityTarget {
+  type: string;
+  id?: string;
+}
+
+export interface SecurityRequest {
+  method?: string;
+  path?: string;
+  route?: string;
 }
 
 export interface SecurityCheck {

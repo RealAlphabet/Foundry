@@ -202,6 +202,8 @@ export class SecurityService {
       email: input.email?.toLowerCase(),
       userAgent: input.userAgent,
       ipAddress: input.ipAddress,
+      target: input.target,
+      request: input.request,
       flow: flow ?? undefined,
       completedChallenges: flow?.completedChallenges ?? [],
       metadata: input.metadata ?? {},

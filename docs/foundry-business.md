@@ -35,6 +35,8 @@ await foundry.register(
 
 Foundry Core ne depend pas de Business.
 
+Le checkup de migration vers `foundry-data` est documente dans `docs/foundry-business-data-layer.md`.
+
 ## Subjects
 
 Les owners et subjects sont des references structurees :

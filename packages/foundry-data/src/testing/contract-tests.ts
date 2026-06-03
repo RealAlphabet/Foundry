@@ -222,6 +222,38 @@ export function registerDataRepositoryContractTests(adapter: DataContractTestAda
     }
   });
 
+  test(`${adapter.name}: cursor pagination supports the maximum public page size`, async () => {
+    const store = await adapter.createStore();
+    try {
+      await store.migrate([accountEntity]);
+      const repo = store.repo(accountEntity);
+      for (let index = 1; index <= 501; index += 1) {
+        await repo.create({
+          subject: { type: "user", id: `u${index}` },
+          email: `max-${String(index).padStart(3, "0")}@example.test`,
+          createdAt: `2026-06-02T10:00:00.${String(index).padStart(3, "0")}Z`
+        });
+      }
+
+      const firstPage = await repo.paginate({
+        orderBy: [{ field: "email", direction: "asc" }],
+        limit: 500
+      });
+      assert.equal(firstPage.items.length, 500);
+      assert.ok(firstPage.nextCursor);
+
+      const secondPage = await repo.paginate({
+        orderBy: [{ field: "email", direction: "asc" }],
+        limit: 500,
+        cursor: firstPage.nextCursor ?? undefined
+      });
+      assert.equal(secondPage.items.length, 1);
+      assert.equal(secondPage.nextCursor, null);
+    } finally {
+      await store.close?.();
+    }
+  });
+
   test(`${adapter.name}: explicit migrations support dry-run, rename/drop and down`, async () => {
     const store = await adapter.createStore();
     try {
