@@ -133,7 +133,7 @@ Ordre :
 7. appeler module.register(runtime)
 ```
 
-`createFoundryKernel(...)` cree un `FoundryDataRuntime` si `databasePath` ou `data.store` est fourni.
+`createFoundryKernel(...)` cree un `FoundryDataRuntime` si `data.store` est fourni, ou reutilise `data.runtime`.
 
 Le developpeur peut fournir son propre store :
 
@@ -141,8 +141,6 @@ Le developpeur peut fournir son propre store :
 import { FoundryDataRuntime, SQLiteDataStore } from "foundry-data";
 
 const foundry = createFoundryKernel({
-  databasePath: "core.sqlite",
-  encryptionKey,
   data: {
     runtime: new FoundryDataRuntime({
       store: new SQLiteDataStore({ path: "data.sqlite" })

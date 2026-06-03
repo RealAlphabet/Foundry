@@ -18,7 +18,7 @@ Il gere des connexions externes liees a un subject.
 - `OAuthProviderRegistry` ;
 - les strategies Google/Discord.
 
-Core garde encore quelques types/services OAuth bas niveau, mais les routes OAuth2 canoniques vivent dans le module.
+Core ne garde aucun type/service OAuth2 bas niveau. Les sources canoniques vivent dans `foundry-oauth2`.
 
 ## Concepts
 

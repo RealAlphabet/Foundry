@@ -15,13 +15,10 @@ Il ne connait aucun provider de paiement.
 ## Integration
 
 ```ts
-import { createFoundationCore } from "foundation-core";
+import { createFoundryKernel } from "foundation-core";
 import { createBusinessModule } from "foundry-business";
 
-const foundry = createFoundationCore({
-  databasePath: "foundation.sqlite",
-  encryptionKey
-});
+const foundry = createFoundryKernel();
 
 await foundry.register(
   createBusinessModule({
@@ -752,9 +749,7 @@ Les noops existent pour trois raisons :
 Le developpeur remplace seulement ce dont il a besoin :
 
 ```ts
-const foundry = createFoundationCore({
-  databasePath: "foundation.sqlite",
-  encryptionKey,
+const foundry = createFoundryKernel({
   observability: {
     logger: {
       debug: (event) => console.debug(event),

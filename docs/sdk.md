@@ -40,12 +40,12 @@ const me = await client.auth.me();
 OAuth :
 
 ```ts
-await client.oauth.connect("google");
+await client.oauth2.connect("google");
 
-await client.oauth.connect("discord");
+await client.oauth2.connect("discord");
 
 const connections =
-  await client.oauth.list();
+  await client.oauth2.list();
 ```
 
 Sessions :

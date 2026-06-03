@@ -1,6 +1,6 @@
 # Security flows
 
-Foundation Core utilise des flows d'authentification multi-etapes.
+`foundry-auth` utilise des flows d'authentification multi-etapes.
 
 Un appel comme `auth.login(email, password)` ne doit pas supposer que la session est toujours creee immediatement. Selon la policy de securite, il peut aussi demander un challenge ou bloquer la requete.
 
@@ -67,7 +67,7 @@ security.backupCodes.regenerate
 Chaque action peut avoir sa propre configuration :
 
 ```ts
-createFoundationCore({
+await createFoundryIdentityPreset({
   security: {
     policies: {
       "auth.login.password": [

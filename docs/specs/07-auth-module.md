@@ -72,7 +72,7 @@ Entites :
 
 Ces entites doivent etre declarees via `foundry-data`.
 
-Etat actuel : le module utilise encore les repositories SQLite historiques. Les declarations `foundry-data` sont le prochain palier structurel, pour eviter que le module auth suppose un stockage SQL.
+Etat implementation : le module declare ses entites via `foundry-data` et ses repositories canoniques utilisent le `DataStore` fourni au runtime ou au module.
 
 ## Checks
 
@@ -106,12 +106,11 @@ import { createFoundryKernel } from "foundation-core";
 import { createAuthModule } from "foundry-auth";
 
 const foundry = createFoundryKernel({
-  databasePath: "app.sqlite"
+  data: { store }
 });
 
 foundry.register(
   createAuthModule({
-    databasePath: "auth.sqlite",
     encryptionKey,
     routes: { enabled: true },
     mount: {
@@ -129,7 +128,6 @@ Pour un produit qui veut seulement les services et ses propres routes :
 ```ts
 foundry.register(
   createAuthModule({
-    databasePath: "auth.sqlite",
     encryptionKey,
     routes: { enabled: false }
   })
@@ -142,7 +140,7 @@ Dans ce cas, le module enregistre quand meme ses actions, repositories et servic
 
 ```ts
 createAuthModule({
-  databasePath,
+  data,
   encryptionKey,
   routes: { enabled },
   mount,
@@ -176,18 +174,16 @@ Auth decide de creer une session apres validation des policies OAuth2 login.
 
 ## Migration depuis l'etat actuel
 
-Aujourd'hui certaines sources bas niveau auth vivent encore dans Core.
+Les sources bas niveau Auth vivent dans `foundry-auth`.
 
 Cible :
 
 - data declarations auth ;
 - actions auth avec handlers specialises par operation sensible ;
 - routes auth qui passent systematiquement par l'action pipeline ;
-- extraction des sources services/repositories vers `foundry-auth` ;
 - SDK auth separe.
 
 ## Limites temporaires
 
-- `foundry-auth` utilise encore les adapters SQLite de Core.
 - OAuth2 n'est pas inclus dans `foundry-auth`.
 - Le point d'entree recommande est le module.

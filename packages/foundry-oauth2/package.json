@@ -6,8 +6,10 @@
   "types": "dist/packages/foundry-oauth2/src/index.d.ts",
   "private": true,
   "dependencies": {
+    "express": "^4.21.2",
     "foundation-core": "file:../..",
     "foundry-auth": "file:../foundry-auth",
-    "foundry-data": "file:../foundry-data"
+    "foundry-data": "file:../foundry-data",
+    "zod": "^3.24.2"
   }
 }

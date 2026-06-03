@@ -1,6 +1,6 @@
 # Rate limit et captcha
 
-Foundation Core fournit des strategies pretes a l'emploi, mais le projet consommateur doit pouvoir coder sa propre logique.
+`foundry-auth` fournit des strategies pretes a l'emploi, mais le projet consommateur doit pouvoir coder sa propre logique.
 
 ## SecurityCheck
 
@@ -49,7 +49,7 @@ const backupCodeRateLimit = new RateLimitCheck({
 Puis :
 
 ```ts
-createFoundationCore({
+await createFoundryIdentityPreset({
   security: {
     policies: {
       "auth.login.password": [loginRateLimit],

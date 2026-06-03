@@ -51,7 +51,10 @@ Le kernel ne connait pas :
 
 - users ;
 - sessions ;
-- OAuth ;
+- OAuth2 ;
+- TOTP ;
+- passkeys ;
+- backup codes ;
 - wallets ;
 - storage ;
 - ACL metier.
@@ -104,7 +107,8 @@ Responsable de :
 
 - users ;
 - sessions ;
-- credentials password ;
+- credentials ;
+- password policies ;
 - TOTP ;
 - passkeys ;
 - backup codes ;
@@ -117,7 +121,7 @@ Responsable de :
 - providers OAuth2 ;
 - OAuth connections ;
 - linking ;
-- login via OAuth ;
+- login via OAuth2 ;
 - refresh tokens ;
 - policies de link/login/usage.
 
@@ -172,7 +176,7 @@ Autorise :
 business -> kernel, data, policy, observability
 auth     -> kernel, data, policy, observability
 oauth2   -> kernel, data, policy, observability, auth optional
-storage  -> kernel, data, policy, observability
+storage  -> kernel, data, policy, acl, observability
 admin    -> tous les modules qu'il administre
 ```
 
@@ -186,6 +190,7 @@ auth -> business
 business -> admin
 business -> storage
 storage -> business
+data/policy/acl/observability -> auth, oauth2, business, storage, admin
 ```
 
 ## Principe central
@@ -209,18 +214,11 @@ La policy/ACL decide.
 
 L'observability observe.
 
-## Migration depuis l'etat actuel
+## Etat Actuel
 
-Aujourd'hui :
-
-- `foundation-core` contient auth, OAuth, repositories SQLite et runtime ;
-- `foundry-business` contient son propre moteur de policies et ses repositories SQLite ;
-- observability est dans Core ;
-- les routes Business protegent seulement certains cas via code local.
-
-Cible :
-
-- extraire progressivement auth, oauth2, policy, data et observability ;
-- garder des facades compatibles temporairement ;
-- deplacer les repositories vers `foundry-data` au fil des modules ;
-- faire passer les actions critiques par l'action pipeline.
+- `foundation-core` est le kernel pur.
+- `foundry-auth` contient les sources canoniques Auth.
+- `foundry-oauth2` contient les sources canoniques OAuth2.
+- `foundry-identity` compose Auth + OAuth2 pour les projets qui veulent un preset.
+- Business et Storage passent leurs actions sensibles par l'action pipeline.
+- Les tests d'architecture protegent les frontieres de dependances.

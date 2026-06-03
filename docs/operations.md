@@ -80,7 +80,7 @@ Pour ajouter PostgreSQL :
 
 1. Creer `src/infrastructure/postgres`.
 2. Implementer les repositories existants.
-3. Ajouter une factory `createFoundationCoreWithPostgres`.
+3. Fournir un adapter `DataStore` PostgreSQL compatible avec `foundry-data`.
 4. Garder les services inchanges.
 
 Pour ajouter MongoDB :

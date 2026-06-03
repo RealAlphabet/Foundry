@@ -1,6 +1,6 @@
 # Password policy
 
-Foundation Core permet de remplacer la politique de mot de passe par du code applicatif.
+`foundry-auth` permet de remplacer la politique de mot de passe par du code applicatif.
 
 ## Interface
 
@@ -14,7 +14,7 @@ Une policy retourne une liste d'issues. Si la liste n'est pas vide, l'inscriptio
 
 ## Policy fournie
 
-Foundation Core fournit `SimplePasswordPolicy`.
+`foundry-auth` fournit `SimplePasswordPolicy`.
 
 Options :
 
@@ -31,8 +31,8 @@ Options :
 Exemple :
 
 ```ts
-createFoundationCore({
-  databasePath: "foundation.sqlite",
+await createFoundryIdentityPreset({
+  databasePath: "identity.sqlite",
   encryptionKey,
   passwordPolicy: {
     minLength: 12,
@@ -72,8 +72,8 @@ const passwordPolicy = {
 Puis :
 
 ```ts
-createFoundationCore({
-  databasePath: "foundation.sqlite",
+await createFoundryIdentityPreset({
+  databasePath: "identity.sqlite",
   encryptionKey,
   passwordPolicy
 });

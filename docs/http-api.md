@@ -162,12 +162,12 @@ Authorization: Bearer <token>
 
 Un utilisateur ne peut revoquer que ses propres sessions.
 
-## OAuth
+## OAuth2
 
 Demarrer le flow :
 
 ```txt
-GET /oauth/:provider/authorize?redirectUri=http://localhost:5173/oauth/google/callback
+GET /oauth2/:provider/authorize?redirectUri=http://localhost:5173/oauth2/google/callback
 Authorization: Bearer <token>
 ```
 
@@ -190,7 +190,7 @@ Le client doit conserver et verifier `state` au retour du provider.
 Finaliser le flow :
 
 ```txt
-POST /oauth/:provider/callback
+POST /oauth2/:provider/callback
 Authorization: Bearer <token>
 ```
 
@@ -199,21 +199,21 @@ Body :
 ```json
 {
   "code": "provider-code",
-  "redirectUri": "http://localhost:5173/oauth/google/callback"
+  "redirectUri": "http://localhost:5173/oauth2/google/callback"
 }
 ```
 
 Lister les connexions :
 
 ```txt
-GET /oauth/connections
+GET /oauth2/connections
 Authorization: Bearer <token>
 ```
 
 Supprimer une connexion :
 
 ```txt
-DELETE /oauth/connections/:id
+DELETE /oauth2/connections/:id
 Authorization: Bearer <token>
 ```
 
@@ -340,18 +340,17 @@ DELETE /security/passkeys/:id
 Authorization: Bearer <token>
 ```
 
-Foundation Core stocke les passkeys et expose un port injectable pour verifier les assertions WebAuthn.
+`foundry-auth` stocke les passkeys et expose un port injectable pour verifier les assertions WebAuthn.
 
 Avec l'adapter optionnel SimpleWebAuthn :
 
 ```ts
 import {
   SimpleWebAuthnPasskeyAssertionVerifier,
-  createFoundationCore
-} from "foundation-core";
+  createAuthModule
+} from "foundry-auth";
 
-const foundation = createFoundationCore({
-  databasePath: "foundation.sqlite",
+const auth = createAuthModule({
   encryptionKey,
   passkeys: {
     assertionVerifier: new SimpleWebAuthnPasskeyAssertionVerifier({

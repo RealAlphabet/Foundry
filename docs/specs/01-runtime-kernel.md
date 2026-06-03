@@ -36,7 +36,9 @@ Exemple kernel pur :
 
 ```ts
 const foundry = createFoundryKernel({
-  databasePath: "foundry.sqlite"
+  data: {
+    store
+  }
 });
 
 await foundry.register(createStorageModule(...));
@@ -141,14 +143,12 @@ Le kernel definit des erreurs communes :
 
 ```ts
 DomainError
-UnauthorizedError
-ForbiddenError
 NotFoundError
 ConflictError
-ValidationError
 ```
 
 Les modules peuvent definir des erreurs specialisees qui heritent de `DomainError`.
+L'erreur HTTP 401 specialisee appartient a `foundry-auth`.
 
 ## Contraintes
 

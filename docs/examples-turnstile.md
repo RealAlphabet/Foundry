@@ -31,8 +31,8 @@ const globalAuthLimit = new RateLimitCheck({
   key: () => "auth:global"
 });
 
-const foundation = createFoundationCore({
-  databasePath: "foundation.sqlite",
+const foundation = await createFoundryIdentityPreset({
+  databasePath: "identity.sqlite",
   encryptionKey: Buffer.from(process.env.ENCRYPTION_KEY_HEX!, "hex"),
   security: {
     flowManager,

@@ -1,7 +1,7 @@
 {
   "name": "foundation-core",
   "version": "0.1.0",
-  "description": "Reusable identity, authentication, OAuth, TOTP, events, audit, and notification core.",
+  "description": "Reusable Foundry runtime kernel for modules, actions, events, data, and notifications.",
   "type": "module",
   "private": true,
   "workspaces": [
@@ -28,19 +28,9 @@
     "lint": "tsc -b --pretty"
   },
   "dependencies": {
-    "argon2": "^0.41.1",
     "better-sqlite3": "^11.9.1",
     "express": "^4.21.2",
-    "otplib": "^12.0.1",
     "zod": "^3.24.2"
-  },
-  "peerDependencies": {
-    "@simplewebauthn/server": "^13.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@simplewebauthn/server": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

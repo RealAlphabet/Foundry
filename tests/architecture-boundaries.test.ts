@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+
+const root = process.cwd();
+const tsFile = /\.(?:ts|tsx)$/;
+
+test("foundation-core does not import feature modules", async () => {
+  const files = await listFiles(path.join(root, "src"));
+  const forbiddenModules = [
+    "foundry-auth",
+    "foundry-oauth2",
+    "foundry-business",
+    "foundry-storage",
+    "foundry-identity"
+  ];
+  const violations: string[] = [];
+
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    for (const imported of importsFrom(source)) {
+      if (forbiddenModules.includes(imported)) {
+        violations.push(`${relative(file)} imports ${imported}`);
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+test("foundation-core does not contain identity primitives", async () => {
+  const files = await listFiles(path.join(root, "src"));
+  const forbiddenPatterns = [
+    /\bAuthenticationService\b/,
+    /\bOAuthService\b/,
+    /\bTotp\b/,
+    /\bPasskey\b/,
+    /\bSessionRepository\b/,
+    /\bUserRepository\b/,
+    /\bUnauthorizedError\b/
+  ];
+  const violations: string[] = [];
+
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    for (const pattern of forbiddenPatterns) {
+      if (pattern.test(source)) {
+        violations.push(`${relative(file)} contains ${pattern.source}`);
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+test("cross-cutting packages do not import feature modules", async () => {
+  const packages = ["foundry-data", "foundry-policy", "foundry-acl", "foundry-observability"];
+  const forbiddenModules = [
+    "foundry-auth",
+    "foundry-oauth2",
+    "foundry-business",
+    "foundry-storage",
+    "foundry-identity"
+  ];
+  const violations: string[] = [];
+
+  for (const packageName of packages) {
+    const files = await listFiles(path.join(root, "packages", packageName, "src"));
+    for (const file of files) {
+      const source = await readFile(file, "utf8");
+      for (const imported of importsFrom(source)) {
+        if (forbiddenModules.includes(imported)) {
+          violations.push(`${relative(file)} imports ${imported}`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+test("foundation-core keeps adapter dependencies in approved locations", async () => {
+  const files = await listFiles(path.join(root, "src"));
+  const violations: string[] = [];
+
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    const imported = importsFrom(source);
+    const normalized = relative(file).replaceAll("\\", "/");
+    if (imported.includes("better-sqlite3") && !normalized.startsWith("src/infrastructure/sqlite/")) {
+      violations.push(`${relative(file)} imports better-sqlite3 outside sqlite infrastructure`);
+    }
+    if (imported.includes("zod") && normalized !== "src/api/middlewares/error-middleware.ts") {
+      violations.push(`${relative(file)} imports zod outside error middleware`);
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+async function listFiles(directory: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files = await Promise.all(entries.map(async (entry) => {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return listFiles(fullPath);
+    return tsFile.test(entry.name) ? [fullPath] : [];
+  }));
+  return files.flat();
+}
+
+function importsFrom(source: string): string[] {
+  const imports = new Set<string>();
+  const patterns = [
+    /\bimport\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g,
+    /\bexport\s+(?:type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']/g,
+    /\bimport\(\s*["']([^"']+)["']\s*\)/g
+  ];
+
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      imports.add(match[1]!);
+    }
+  }
+
+  return [...imports];
+}
+
+function relative(file: string): string {
+  return path.relative(root, file);
+}

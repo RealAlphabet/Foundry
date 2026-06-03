@@ -71,9 +71,7 @@ const policies = new PolicyRegistry([
 Le Core peut brancher un moteur de policies :
 
 ```ts
-const foundry = createFoundationCore({
-  databasePath: "foundry.sqlite",
-  encryptionKey,
+const foundry = createFoundryKernel({
   actions: {
     policies
   }

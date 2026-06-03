@@ -6,6 +6,7 @@
   "types": "dist/packages/foundry-storage/src/index.d.ts",
   "private": true,
   "dependencies": {
+    "express": "^4.21.2",
     "foundry-acl": "file:../foundry-acl",
     "foundry-auth": "file:../foundry-auth",
     "foundry-data": "file:../foundry-data",

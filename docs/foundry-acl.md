@@ -111,9 +111,7 @@ const resources = new AclResourceLoaderRegistry([
 Puis le runtime branche engine et loaders :
 
 ```ts
-const foundry = createFoundationCore({
-  databasePath: "foundry.sqlite",
-  encryptionKey,
+const foundry = createFoundryKernel({
   actions: {
     acl: {
       engine: acl,

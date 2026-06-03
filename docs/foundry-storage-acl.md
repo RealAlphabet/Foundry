@@ -54,7 +54,7 @@ Types resolus :
 
 ```ts
 import { AclRuleRegistry } from "foundry-acl";
-import { createFoundationCore } from "foundation-core";
+import { createFoundryKernel } from "foundation-core";
 import {
   createStorageAclResourceLoaders,
   createStorageModule,
@@ -68,9 +68,7 @@ const storageRepositories = new SQLiteStoragePersistence({
 
 const acl = new AclRuleRegistry(createStandardStorageAclRules());
 
-const foundry = createFoundationCore({
-  databasePath: "foundry.sqlite",
-  encryptionKey,
+const foundry = createFoundryKernel({
   actions: {
     acl: {
       engine: acl,

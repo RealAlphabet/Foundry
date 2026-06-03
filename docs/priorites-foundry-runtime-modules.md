@@ -1,68 +1,54 @@
 # Priorites Foundry Runtime Et Modules
 
-Objectif : finir la separation entre kernel, modules identity, data runtime et adapters transversaux sans empiler de nouvelles features sur les dettes de transition.
+Objectif : verrouiller la separation entre kernel, modules et packages transversaux maintenant que Core est redevenu un runtime pur.
 
-## 1. OAuth2 via ActionPipeline
-
-Etat : fait.
-
-Fait :
-
-- faire passer les routes OAuth2 du module par `runtime.actions.run(...)` ;
-- couvrir `oauth2.connection.start_link`, `oauth2.connection.complete_link`, `oauth2.connection.disconnect`, `oauth2.connection.use` ;
-- garder `OAuthService` comme logique metier ;
-- retourner `202` pour challenge, `403` pour blocage policy/ACL, `429` pour rate limit ;
-- tester qu'une policy bloque avant l'appel provider.
-
-Critere de fin : un developpeur peut brancher policies, rate limits, captcha, hooks et ACL sur les actions OAuth2 sans modifier les routes.
-
-## 2. Kernel Et Preset Identity
+## 1. Tests D'Architecture
 
 Etat : fait.
 
 Fait :
 
-- introduire `createFoundryKernel(...)` pour le runtime pur ;
-- introduire `createFoundryIdentityPreset(...)` dans `foundry-identity` pour Auth + OAuth2 + security ;
-- supprimer la facade `createFoundationCore(...)` ;
-- eviter toute dependance du kernel pur vers Business, Storage, Auth ou OAuth2.
+- interdire les imports Core vers Auth, OAuth2, Business, Storage et Identity ;
+- interdire les primitives identity dans `src/**` ;
+- interdire les imports metier depuis `foundry-data`, `foundry-policy`, `foundry-acl` et `foundry-observability` ;
+- verifier que `better-sqlite3` et `zod` restent dans les emplacements Core autorises.
 
-Critere de fin : `createFoundryKernel(...)` peut demarrer sans Auth/OAuth2.
+Critere de fin : une regression de frontiere casse `npm test`.
 
-## 3. Data Declarations Auth/OAuth2
+## 2. Manifestes Packages
 
 Etat : fait.
 
 Fait :
 
-- declarer les entites Auth via `foundry-data` ;
-- declarer l'entite OAuth2 connection ;
-- faire declarer ces entites par `foundry-auth` et `foundry-oauth2` via `module.data` ;
-- ne pas forcer encore la migration complete des repositories historiques.
+- deplacer `argon2`, `otplib` et le peer optionnel WebAuthn vers `foundry-auth` ;
+- declarer `express` et `zod` dans les packages qui les utilisent directement ;
+- garder le root centre sur le kernel et ses adapters actuels ;
+- regenerer `package-lock.json`.
 
-Critere de fin : le runtime data voit les declarations Auth/OAuth2 et peut les migrer avant `module.register(...)`.
+Critere de fin : chaque workspace declare ses dependances directes.
 
-## 4. Extraction Physique Auth/OAuth2
+## 3. Docs Et Specs
 
-Etat : partiel.
-
-Reste :
-
-- deplacer progressivement les sources Auth vers `packages/foundry-auth/src/*` ;
-- deplacer progressivement les sources OAuth2 vers `packages/foundry-oauth2/src/*` ;
-- supprimer progressivement les exports Core de compatibilite une fois les imports internes migrés ;
-- ne pas introduire de dependance inverse Core -> Auth/OAuth2 dans le kernel.
-
-Critere de fin : les nouvelles sources canoniques sont dans les packages modules, Core ne contient plus de logique identity.
-
-## 5. SDK Et Docs
-
-Etat : fait pour OAuth2.
+Etat : fait.
 
 Fait :
 
-- documenter `createFoundryKernel` et `createFoundryIdentityPreset` ;
-- documenter OAuth2 module + actions + policies ;
-- exposer `client.oauth2` sans alias `/oauth`.
+- remplacer l'ancienne facade Core par `createFoundryKernel(...)` ou `createFoundryIdentityPreset(...)` selon le contexte ;
+- remplacer les anciens chemins et aliases OAuth par `/oauth2/*` et `client.oauth2` ;
+- documenter Core comme kernel sans Auth/OAuth2 ;
+- documenter Auth et OAuth2 comme packages canoniques.
 
-Critere de fin : un developpeur peut choisir entre kernel pur et preset identity sans deviner l'architecture.
+Critere de fin : les docs ne decrivent plus l'ancienne facade identity dans Core.
+
+## 4. Auth Extensible
+
+Etat : cadre.
+
+Fait :
+
+- ajouter une spec cible pour `AuthMethodProvider`, `AuthFlowHandler`, `CredentialVerifier`, `SessionIssuer` et `AccountLinkingPolicy` ;
+- preciser que OAuth2 et Passkey sont des extensions de l'auth, pas des responsabilites Core ;
+- garder l'implementation concrete pour un chantier ulterieur.
+
+Critere de fin : le prochain refactoring Auth peut suivre une spec stable sans reinventer le modele.

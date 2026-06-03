@@ -193,7 +193,7 @@ Resolution :
 5. si transaction = optional -> execution sans transaction
 ```
 
-`createFoundryKernel(...)` branche un transaction manager SQLite global quand `databasePath` est fourni.
+`createFoundryKernel(...)` branche un transaction manager global quand `data.store` ou `data.runtime` est fourni.
 
 Les modules qui possedent leur propre data store doivent declarer leur transaction manager par action.
 
