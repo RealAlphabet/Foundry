@@ -2,58 +2,63 @@
 
 ## Objectif
 
-Rendre OAuth2 extensible et separe de l'auth.
+`foundry-oauth2` est une extension de `foundry-auth`.
 
-OAuth2 ne doit pas signifier seulement "login with Google".
+Il gere :
 
-Il gere des connexions externes liees a un subject.
+- les providers OAuth2 configurables ;
+- les connexions externes liees a un utilisateur ;
+- le login OAuth2 quand une connexion est explicitement autorisee ;
+- les policies de linking, login et provisioning.
 
-## Etat implementation
+Core ne connait aucun type/service OAuth2.
 
-`packages/foundry-oauth2` existe et expose :
+## Provider Instance Model
 
-- `createOAuth2Module(options)` ;
-- `oauth2ActionNames` ;
-- `createOAuth2ActionDefinitions` ;
-- `OAuthProviderRegistry` ;
-- les strategies Google/Discord.
-
-Core ne garde aucun type/service OAuth2 bas niveau. Les sources canoniques vivent dans `foundry-oauth2`.
-
-## Concepts
-
-### OAuth2Provider
-
-Provider enregistrable :
+OAuth2 separe la famille du provider et l'instance configuree :
 
 ```ts
-interface OAuth2Provider {
-  name: string;
+interface OAuthProviderStrategy {
+  providerKey: string;
+  providerType: string;
+  login?: {
+    enabledByDefault?: boolean;
+  };
   getAuthorizationUrl(input): string;
-  exchangeCode(input): Promise<TokenSet>;
-  refresh(input): Promise<TokenSet>;
-  getUserInfo(tokens): Promise<OAuth2UserInfo>;
+  exchangeCodeForTokens(input): Promise<OAuthTokenSet>;
+  refreshTokens(refreshToken): Promise<OAuthTokenSet>;
+  getUserInfo(tokens): Promise<OAuthUserInfo>;
 }
 ```
 
-### OAuth2Connection
+- `providerType`: famille, par exemple `discord`.
+- `providerKey`: instance stable, par exemple `discord-login`.
 
-Compte externe lie :
+Le registry est indexe par `providerKey` et refuse les doublons.
+
+Les providers standards supportent PKCE S256 via :
+
+- `code_challenge` dans l'URL d'autorisation ;
+- `code_verifier` lors de l'echange du code.
+
+## OAuth2Connection
 
 ```ts
-OAuth2Connection {
-  id;
-  subject;
-  provider;
-  providerAccountId;
-  scopes;
-  tokens;
-  createdAt;
-  disabledAt?;
+interface OAuthConnection {
+  id: string;
+  userId: string;
+  providerKey: string;
+  providerType: string;
+  providerUserId: string;
+  loginEnabled: boolean;
+  scopes: string[];
+  createdAt: string;
 }
 ```
 
-Un subject peut avoir plusieurs connexions chez le meme provider si le providerAccountId differe.
+La contrainte logique est `providerKey + providerUserId`.
+
+Un utilisateur peut lier plusieurs comptes externes si les `providerUserId` different. Un meme compte externe ne peut pas etre deplace silencieusement vers un autre utilisateur.
 
 ## Actions
 
@@ -67,122 +72,71 @@ oauth2.login.complete
 oauth2.connection.use
 ```
 
-Ces actions sont declarees par `createOAuth2Module`.
-
-Elles permettent de brancher des policies runtime sur :
-
-- liaison de compte externe ;
-- completion callback ;
-- usage d'une connexion externe ;
-- login OAuth2 futur.
+Toutes les routes sensibles passent par `ActionPipeline` avant d'appeler le provider externe.
 
 ## Policies
 
-Policies recommandees :
+Policies dediees :
 
-- link policy : peut-on lier ce compte externe ?
-- login policy : cette connexion peut-elle authentifier ?
-- usage policy : cette connexion peut-elle etre utilisee pour telle action ?
-- provider scope policy : scopes requis/interdits ;
-- account uniqueness policy : providerAccountId unique globalement ou par tenant.
+- `OAuth2ConnectionPolicy` : autorise ou refuse la liaison d'un compte externe.
+- `OAuth2LoginPolicy` : autorise ou refuse l'usage d'une connexion existante pour login.
+- `OAuth2ProvisioningPolicy` : optionnelle, peut creer ou lier un utilisateur lors d'un login OAuth2 non encore connu.
 
-## Auth integration
+Par defaut, le provisioning automatique est desactive et un compte OAuth2 inconnu est refuse.
 
-OAuth2 ne cree pas directement une session.
+`loginEnabled` est persiste sur la connexion. Le login OAuth2 exige :
 
-Flow recommande :
+1. action `oauth2.login.complete` autorisee ;
+2. provider trouve par `providerKey` ;
+3. code OAuth2 echange ;
+4. connexion trouvee par `providerKey + providerUserId` ;
+5. `loginEnabled === true` ;
+6. `OAuth2LoginPolicy` autorisee ;
+7. session emise par `foundry-auth`.
 
-```txt
-oauth2.login.complete
--> policies OAuth2 login
--> auth SessionIssuer
-```
+Les routes HTTP utilisent aussi un flow persiste :
 
-Auth reste responsable des sessions.
-
-Etat actuel : le module supporte :
-
-```txt
-oauth2.connection.complete_link -> lien sur user authentifie
-oauth2.login.complete -> policy -> session Auth si la connexion existe deja
-```
-
-Un login OAuth2 sans connexion deja liee est refuse. La creation automatique de compte reste hors perimetre tant que les policies de linking/account provisioning ne sont pas stabilisees.
-
-## Storage tokens
-
-Les tokens OAuth2 sont secrets.
-
-Ils doivent utiliser :
-
-- encrypted field via data layer ;
-- rotation possible ;
-- refresh token lifecycle ;
-- revoke/disconnect.
+1. redirect URI verifiee contre une allowlist ;
+2. state aleatoire retourne au client ;
+3. hash du state stocke cote serveur ;
+4. code verifier PKCE chiffre ;
+5. callback consomme le state une seule fois ;
+6. providerKey, kind et redirectUri doivent correspondre.
 
 ## Routes
 
-Routes optionnelles :
-
 ```txt
-/oauth2/:provider/authorize
-/oauth2/:provider/callback
-/oauth2/:provider/login/authorize
-/oauth2/:provider/login/callback
+/oauth2/:providerKey/authorize
+/oauth2/:providerKey/callback
+/oauth2/:providerKey/login/authorize
+/oauth2/:providerKey/login/callback
 /oauth2/connections
 /oauth2/connections/:id
 ```
 
-Le module monte par defaut ces routes sur `/oauth2`.
-
-Le developpeur peut choisir :
+## Exemple
 
 ```ts
 foundry.register(
   createOAuth2Module({
     encryptionKey,
-    mountPath: "/oauth2",
-    providers: [myProvider],
-    routes: { enabled: true }
+    allowedRedirectUris: ["https://app.example.com/oauth2/callback"],
+    providers: [
+      createDiscordOAuth2Provider({
+        providerKey: "discord-login",
+        clientId,
+        clientSecret,
+        defaultScopes: ["identify", "email"],
+        login: { enabledByDefault: true }
+      }),
+      createDiscordOAuth2Provider({
+        providerKey: "discord-community",
+        clientId,
+        clientSecret,
+        defaultScopes: ["identify", "guilds"],
+        login: { enabledByDefault: false }
+      })
+    ]
   })
 );
 ```
-
-## Persistence
-
-Avec le repository SQLite actuel, `oauth_connections.user_id` reference `users.id`.
-
-Donc en SQLite actuel, OAuth2 doit soit :
-
-- partager le repository/stockage auth existant ;
-- recevoir un `repositories.connections` compatible ;
-- utiliser un adapter futur qui modelise cette contrainte differemment.
-
-Exemple avec connexion SQLite partagee :
-
-```ts
-foundry.register(
-  createOAuth2Module({
-    encryptionKey,
-    providers: [myProvider],
-    connection
-  })
-);
-```
-
-## Migration depuis l'etat actuel
-
-Fait :
-
-- `createOAuth2Module` ;
-- provider registry extensible ;
-- actions OAuth2 declaratives ;
-- routes OAuth2 via action pipeline ;
-- data declarations OAuth2 ;
-- montage par defaut sur `/oauth2`.
-
-Reste :
-
-- policies link/login/usage ;
-- integration Auth login optionnelle ;
-- migration complete des repositories vers `foundry-data`.

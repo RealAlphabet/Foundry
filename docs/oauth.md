@@ -1,66 +1,108 @@
-# OAuth
+# OAuth2
 
-Providers MVP :
+OAuth2 est une extension de Foundry Auth. Il gere les comptes externes lies a un utilisateur et peut aussi servir de methode de login quand la connexion l'autorise explicitement.
 
-* Google
-* Discord
+## Provider Instances
 
-Architecture extensible.
-
-Utiliser un pattern Strategy.
+Un provider OAuth2 separe deux notions :
 
 ```ts
 interface OAuthProviderStrategy {
-  provider: string;
+  providerKey: string;
+  providerType: string;
+  login?: {
+    enabledByDefault?: boolean;
+  };
 
-  getAuthorizationUrl(...)
-
-  exchangeCodeForTokens(...)
-
-  refreshTokens(...)
-
-  getUserInfo(...)
+  getAuthorizationUrl(...);
+  exchangeCodeForTokens(...);
+  refreshTokens(...);
+  getUserInfo(...);
 }
 ```
 
-Implémentations :
+`providerType` represente la famille, par exemple `discord`.
+`providerKey` represente une instance configuree stable, par exemple `discord-login` ou `discord-community`.
+
+Cela permet d'enregistrer plusieurs instances Discord pour des finalites differentes.
 
 ```ts
-GoogleOAuthStrategy
-DiscordOAuthStrategy
+createOAuth2Module({
+  allowedRedirectUris: ["https://app.example.com/oauth2/callback"],
+  providers: [
+    createDiscordOAuth2Provider({
+      providerKey: "discord-login",
+      clientId,
+      clientSecret,
+      defaultScopes: ["identify", "email"],
+      login: { enabledByDefault: true }
+    }),
+    createDiscordOAuth2Provider({
+      providerKey: "discord-community",
+      clientId,
+      clientSecret,
+      defaultScopes: ["identify", "guilds"],
+      login: { enabledByDefault: false }
+    })
+  ]
+});
 ```
 
-Registry :
+Les routes HTTP pretes a l'emploi exigent une redirect URI autorisee. Si aucune allowlist globale ou provider n'est configuree, le demarrage d'un flow HTTP OAuth2 est refuse.
+
+## Connections
 
 ```ts
-OAuthProviderRegistry
-```
-
-Exemple :
-
-```ts
-const strategy = registry.get("google");
-```
-
-Connexion stockée :
-
-```ts
-OAuthConnection {
-  id
-
-  userId
-
-  provider
-
-  providerUserId
-
-  accessTokenEncrypted
-  refreshTokenEncrypted
-
-  scopes
-
-  createdAt
+interface OAuthConnection {
+  id: string;
+  userId: string;
+  providerKey: string;
+  providerType: string;
+  providerUserId: string;
+  loginEnabled: boolean;
+  scopes: string[];
+  createdAt: string;
 }
 ```
 
-Les tokens doivent être chiffrés via AES-256-GCM.
+La contrainte logique est `providerKey + providerUserId`.
+
+Un utilisateur peut lier plusieurs comptes externes si `providerUserId` differe. Le meme compte externe ne peut pas etre reassigne silencieusement a un autre utilisateur pour la meme `providerKey`.
+
+`loginEnabled` est persiste. Une connexion OAuth2 peut donc etre autorisee pour lier un compte sans etre autorisee pour se connecter.
+
+## Routes
+
+```txt
+GET  /oauth2/:providerKey/authorize
+POST /oauth2/:providerKey/callback
+GET  /oauth2/:providerKey/login/authorize
+POST /oauth2/:providerKey/login/callback
+GET  /oauth2/connections
+DELETE /oauth2/connections/:id
+```
+
+Les callbacks passent par `ActionPipeline` avant l'echange OAuth2, ce qui permet de brancher rate limit, captcha, ACL ou policies.
+
+Les routes utilisent un flow OAuth2 persiste :
+
+- `state` aleatoire retourne au client ;
+- hash du `state` stocke cote serveur ;
+- `state` consommable une seule fois ;
+- PKCE S256 genere cote serveur ;
+- `code_verifier` chiffre en stockage temporaire ;
+- callback refuse si `state`, `providerKey` ou `redirectUri` ne correspondent pas.
+
+## Policies
+
+OAuth2 expose des policies dediees :
+
+```ts
+OAuth2ConnectionPolicy
+OAuth2LoginPolicy
+OAuth2ProvisioningPolicy
+```
+
+Le login OAuth2 verifie toujours `loginEnabled === true` avant d'emettre une session Auth.
+
+Les tokens doivent etre chiffres via AES-256-GCM.

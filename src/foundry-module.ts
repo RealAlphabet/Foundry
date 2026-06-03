@@ -9,6 +9,7 @@ import type { DataStore } from "foundry-data";
 export interface FoundryRuntime {
   app: Express;
   mount(path: string, router: Router): void;
+  lifecycle: FoundryRuntimeLifecycle;
   observability: FoundryObservability;
   actions: ActionRunner;
   data?: FoundryRuntimeDataPort;
@@ -27,6 +28,7 @@ export interface FoundryModule {
   acl?: FoundryModuleAclDefinition;
   routes?: FoundryModuleRoutesDefinition;
   observability?: FoundryModuleObservabilityDefinition;
+  workers?: readonly FoundryRuntimeWorker[];
   register(runtime: FoundryRuntime): void | Promise<void>;
 }
 
@@ -69,6 +71,27 @@ export interface FoundryModuleObservabilityDefinition {
   healthChecks?: readonly (string | HealthCheck)[];
   diagnostics?: readonly (string | DiagnosticsProvider)[];
   metrics?: readonly string[];
+}
+
+export interface FoundryRuntimeLifecycle {
+  registerWorker(worker: FoundryRuntimeWorker): void;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  dispose(): Promise<void>;
+  state(): FoundryRuntimeLifecycleState;
+}
+
+export interface FoundryRuntimeWorker {
+  name: string;
+  start?(): Promise<void> | void;
+  stop?(): Promise<void> | void;
+  dispose?(): Promise<void> | void;
+}
+
+export interface FoundryRuntimeLifecycleState {
+  started: boolean;
+  disposed: boolean;
+  workers: readonly string[];
 }
 
 export interface FoundryModuleRuntimeRegistry {

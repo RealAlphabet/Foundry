@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, type AuthenticationService } from "foundry-auth";
@@ -23,6 +22,7 @@ const authorizeSchema = z.object({
 
 const callbackSchema = z.object({
   code: z.string().min(1),
+  state: z.string().min(1),
   redirectUri: z.string().url()
 });
 
@@ -35,7 +35,7 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
       const result = await options.actions.run(
         oauth2ActionNames.connectionUse,
         actionContext(req, oauth2ActionNames.connectionUse, { type: "oauth2.connections" }),
-        () => options.oauth.list(req.user!.id)
+        () => options.oauth.connections.list(req.user!.id)
       );
       if (sendActionInterruption(res, result)) return;
       res.json({ connections: result });
@@ -50,7 +50,7 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
       const result = await options.actions.run(
         oauth2ActionNames.connectionDisconnect,
         actionContext(req, oauth2ActionNames.connectionDisconnect, { type: "oauth2.connection", id: connectionId }),
-        () => options.oauth.disconnect(req.user!.id, connectionId)
+        () => options.oauth.connections.disconnect(req.user!.id, connectionId)
       );
       if (sendActionInterruption(res, result)) return;
       res.status(204).end();
@@ -59,22 +59,25 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     }
   });
 
-  router.get("/:provider/authorize", authenticated, async (req, res, next) => {
+  router.get("/:providerKey/authorize", authenticated, async (req, res, next) => {
     try {
-      const provider = routeParam(req, "provider");
+      const providerKey = routeParam(req, "providerKey");
       const query = authorizeSchema.parse(req.query);
-      const state = randomBytes(16).toString("base64url");
       const result = await options.actions.run(
         oauth2ActionNames.connectionStartLink,
-        actionContext(req, oauth2ActionNames.connectionStartLink, { type: "oauth2.provider", id: provider }, { provider }),
-        () => ({
-          authorizationUrl: options.oauth.getAuthorizationUrl(
-            provider,
-            query.redirectUri,
-            state,
-            parseScopes(query.scopes)
-          ),
-          state
+        actionContext(
+          req,
+          oauth2ActionNames.connectionStartLink,
+          { type: "oauth2.provider", id: providerKey },
+          { providerKey }
+        ),
+        () => options.oauth.startAuthorization({
+            providerKey,
+            kind: "link",
+            redirectUri: query.redirectUri,
+            scopes: parseScopes(query.scopes),
+            actorId: req.user!.id,
+            subjectKey: `user:${req.user!.id}`
         })
       );
       if (sendActionInterruption(res, result)) return;
@@ -84,22 +87,24 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     }
   });
 
-  router.get("/:provider/login/authorize", async (req, res, next) => {
+  router.get("/:providerKey/login/authorize", async (req, res, next) => {
     try {
-      const provider = routeParam(req, "provider");
+      const providerKey = routeParam(req, "providerKey");
       const query = authorizeSchema.parse(req.query);
-      const state = randomBytes(16).toString("base64url");
       const result = await options.actions.run(
         oauth2ActionNames.loginStart,
-        anonymousActionContext(req, oauth2ActionNames.loginStart, { type: "oauth2.provider", id: provider }, { provider }),
-        () => ({
-          authorizationUrl: options.oauth.getAuthorizationUrl(
-            provider,
-            query.redirectUri,
-            state,
-            parseScopes(query.scopes)
-          ),
-          state
+        anonymousActionContext(
+          req,
+          oauth2ActionNames.loginStart,
+          { type: "oauth2.provider", id: providerKey },
+          { providerKey }
+        ),
+        () => options.oauth.startAuthorization({
+            providerKey,
+            kind: "login",
+            redirectUri: query.redirectUri,
+            scopes: parseScopes(query.scopes),
+            subjectKey: `${oauth2ActionNames.loginStart}:ip:${req.ip}`
         })
       );
       if (sendActionInterruption(res, result)) return;
@@ -109,17 +114,23 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     }
   });
 
-  router.post("/:provider/login/callback", async (req, res, next) => {
+  router.post("/:providerKey/login/callback", async (req, res, next) => {
     try {
-      const provider = routeParam(req, "provider");
+      const providerKey = routeParam(req, "providerKey");
       const body = callbackSchema.parse(req.body);
       const result = await options.actions.run(
         oauth2ActionNames.loginComplete,
-        anonymousActionContext(req, oauth2ActionNames.loginComplete, { type: "oauth2.provider", id: provider }, { provider }),
+        anonymousActionContext(
+          req,
+          oauth2ActionNames.loginComplete,
+          { type: "oauth2.provider", id: providerKey },
+          { providerKey }
+        ),
         () =>
-          options.oauth.completeLogin({
-            provider,
+          options.oauth.completeLoginFlow({
+            providerKey,
             code: body.code,
+            state: body.state,
             redirectUri: body.redirectUri,
             context: {
               ipAddress: req.ip,
@@ -134,18 +145,24 @@ export function createOAuth2Routes(options: OAuth2RoutesOptions): Router {
     }
   });
 
-  router.post("/:provider/callback", authenticated, async (req, res, next) => {
+  router.post("/:providerKey/callback", authenticated, async (req, res, next) => {
     try {
-      const provider = routeParam(req, "provider");
+      const providerKey = routeParam(req, "providerKey");
       const body = callbackSchema.parse(req.body);
       const result = await options.actions.run(
         oauth2ActionNames.connectionCompleteLink,
-        actionContext(req, oauth2ActionNames.connectionCompleteLink, { type: "oauth2.provider", id: provider }, { provider }),
+        actionContext(
+          req,
+          oauth2ActionNames.connectionCompleteLink,
+          { type: "oauth2.provider", id: providerKey },
+          { providerKey }
+        ),
         () =>
-          options.oauth.complete({
+          options.oauth.completeLinkFlow({
             actorId: req.user!.id,
-            provider,
+            providerKey,
             code: body.code,
+            state: body.state,
             redirectUri: body.redirectUri
           })
       );

@@ -18,6 +18,7 @@ interface FoundryRuntime {
   repositories: RepositoryRegistry;
   modules: ModuleRegistry;
   actions: ActionRunner;
+  lifecycle: RuntimeLifecycle;
   data?: DataLayer;
   policy?: PolicyEngine;
   acl?: AclEngine;
@@ -90,6 +91,33 @@ Un module peut :
 
 ## Lifecycle
 
+Etat implementation : le kernel expose maintenant :
+
+```ts
+await foundry.start();
+await foundry.stop();
+await foundry.dispose();
+```
+
+Les modules peuvent declarer des workers :
+
+```ts
+const module = {
+  name: "foundry-example",
+  workers: [
+    {
+      name: "example.worker",
+      start() {},
+      stop() {},
+      dispose() {}
+    }
+  ],
+  register(runtime) {}
+};
+```
+
+Le runtime demarre les workers dans l'ordre d'enregistrement et les arrete/libere en ordre inverse.
+
 Lifecycle recommande :
 
 ```txt
@@ -98,16 +126,11 @@ register data module
 register policy module
 register observability module
 register feature modules
-start server/workers
-shutdown
-```
-
-Le kernel doit fournir plus tard :
-
-```ts
-runtime.start()
-runtime.stop()
-runtime.dispose()
+foundry.start()
+start HTTP server
+shutdown HTTP server
+foundry.stop()
+foundry.dispose()
 ```
 
 ## Routes optionnelles

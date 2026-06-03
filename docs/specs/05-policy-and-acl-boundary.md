@@ -35,15 +35,18 @@ Il est separe car :
 
 ## Action pipeline
 
-Ordre recommande :
+Ordre effectif :
 
 ```txt
-policy engine
-then
-acl engine
+1. security checks / challenges
+2. generic policies
+3. ACL if the action enables it
+4. action checks
+5. transaction
+6. handler
 ```
 
-Ou configuration explicite si une action veut l'inverse.
+Une action sensible doit declarer ses protections dans l'action definition quand c'est possible.
 
 ## Policy context
 
@@ -90,6 +93,48 @@ requirePolicy({
 ```
 
 Mais la securite principale doit vivre au niveau action pipeline.
+
+## Quand utiliser quoi
+
+Utiliser une policy quand la question est une regle simple et composable :
+
+- rate limit ;
+- captcha adaptatif ;
+- plan actif requis ;
+- entitlement requis ;
+- periode de validite ;
+- quota metier.
+
+Utiliser ACL quand la question depend d'une ressource chargee et d'une relation sujet/ressource :
+
+- owner only ;
+- bucket public/private ;
+- membre d'organisation ;
+- role dans un projet ;
+- ABAC avance.
+
+Utiliser un `ActionCheck` bas niveau pour les checks transversaux qui ne sont pas naturellement une policy declarative.
+
+## Exemple serveur
+
+```ts
+runtime.actions.register({
+  name: "storage.object.delete",
+  acl: "required",
+  policies: {
+    refs: [{ name: "rate-limit.within-limit", config: { key: "storage.delete" } }]
+  }
+});
+
+await runtime.actions.run(
+  "storage.object.delete",
+  {
+    subject: { type: "user", id: user.id },
+    target: { type: "storage.object", id: objectId }
+  },
+  () => storage.objects.delete(objectId)
+);
+```
 
 ## Migration depuis l'etat actuel
 

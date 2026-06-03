@@ -10,6 +10,7 @@
     "foundation-core": "file:../..",
     "foundry-auth": "file:../foundry-auth",
     "foundry-data": "file:../foundry-data",
+    "foundry-events": "file:../foundry-events",
     "zod": "^3.24.2"
   }
 }

@@ -13,7 +13,6 @@ import {
 import {
   createAuthModule,
   requireAuth,
-  type AccountLinkingPolicy,
   type AuthFlowManager,
   type AuthModule,
   type CaptchaProvider,
@@ -27,9 +26,13 @@ import {
 import { FoundryDataRuntime, SQLiteDataStore, type DataStore } from "foundry-data";
 import {
   createOAuth2Module,
+  type OAuth2ConnectionPolicy,
+  type OAuth2LoginPolicy,
+  type OAuth2ProvisioningPolicy,
   type OAuth2ActionPolicyMap,
   type OAuth2Module,
   type OAuth2ProviderInput,
+  type OAuth2UserProvisioner,
   type OAuthClientConfig
 } from "foundry-oauth2";
 import type { PolicyEngine } from "foundry-policy";
@@ -68,9 +71,18 @@ export interface FoundryIdentityPresetOptions {
     providers?: OAuth2ProviderInput[];
     google?: OAuthClientConfig;
     discord?: OAuthClientConfig;
+    allowedRedirectUris?: readonly string[];
+    authorizationFlowTtlMs?: number;
     actionPolicies?: OAuth2ActionPolicyMap;
     login?: {
-      accountLinkingPolicy?: AccountLinkingPolicy;
+      policy?: OAuth2LoginPolicy;
+    };
+    connection?: {
+      policy?: OAuth2ConnectionPolicy;
+    };
+    provisioning?: {
+      policy?: OAuth2ProvisioningPolicy;
+      userProvisioner?: OAuth2UserProvisioner;
     };
   };
 }
@@ -113,8 +125,12 @@ export async function createFoundryIdentityPreset(options: FoundryIdentityPreset
     providers: options.oauth2?.providers,
     google: options.oauth2?.google,
     discord: options.oauth2?.discord,
+    allowedRedirectUris: options.oauth2?.allowedRedirectUris,
+    authorizationFlowTtlMs: options.oauth2?.authorizationFlowTtlMs,
     actionPolicies: options.oauth2?.actionPolicies,
-    login: options.oauth2?.login
+    login: options.oauth2?.login,
+    connection: options.oauth2?.connection,
+    provisioning: options.oauth2?.provisioning
   });
   await kernel.register(oauth2Module);
 

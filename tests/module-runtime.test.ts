@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { EventBus, OutboxMessage, OutboxRepository } from "../packages/foundry-events/src/index.js";
 import { AclResourceLoaderRegistry, AclRuleRegistry, defineAclResourceLoader, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import { defineEntity, field, FoundryDataRuntime, SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
@@ -25,6 +26,15 @@ function testRuntime(options: {
   });
   const runtime: FoundryRuntime = {
     app: {} as FoundryRuntime["app"],
+    lifecycle: {
+      registerWorker() {},
+      async start() {},
+      async stop() {},
+      async dispose() {},
+      state() {
+        return { started: false, disposed: false, workers: [] };
+      }
+    },
     observability,
     actions,
     data: options.data,
@@ -51,6 +61,138 @@ test("module registry rejects duplicate modules", async () => {
     (error) => error instanceof FoundryModuleRegistryError && error.code === "module_already_registered"
   );
 });
+
+test("foundry kernel lifecycle starts stops and disposes module workers in order", async () => {
+  const kernel = createFoundryKernel();
+  const events: string[] = [];
+
+  await kernel.register({
+    name: "worker-module-a",
+    workers: [
+      {
+        name: "worker-a",
+        start() {
+          events.push("start-a");
+        },
+        stop() {
+          events.push("stop-a");
+        },
+        dispose() {
+          events.push("dispose-a");
+        }
+      }
+    ],
+    register() {}
+  });
+  await kernel.register({
+    name: "worker-module-b",
+    workers: [
+      {
+        name: "worker-b",
+        start() {
+          events.push("start-b");
+        },
+        stop() {
+          events.push("stop-b");
+        },
+        dispose() {
+          events.push("dispose-b");
+        }
+      }
+    ],
+    register() {}
+  });
+
+  assert.deepEqual(kernel.runtime.lifecycle.state(), {
+    started: false,
+    disposed: false,
+    workers: ["worker-a", "worker-b"]
+  });
+
+  await kernel.start();
+  await kernel.start();
+  await kernel.stop();
+  await kernel.stop();
+  await kernel.dispose();
+  await kernel.dispose();
+
+  assert.deepEqual(events, [
+    "start-a",
+    "start-b",
+    "stop-b",
+    "stop-a",
+    "dispose-b",
+    "dispose-a"
+  ]);
+  assert.deepEqual(kernel.runtime.lifecycle.state(), {
+    started: false,
+    disposed: true,
+    workers: ["worker-a", "worker-b"]
+  });
+});
+
+test("foundry kernel exposes global outbox dispatcher health and diagnostics", async () => {
+  const emitted: string[] = [];
+  const bus: EventBus = {
+    async emit(type) {
+      emitted.push(type);
+    }
+  };
+  const repository = new MemoryOutboxRepository([
+    {
+      id: "evt-1",
+      type: "sample.created",
+      payload: { id: "sample" },
+      createdAt: new Date().toISOString()
+    }
+  ]);
+  const kernel = createFoundryKernel({
+    events: {
+      bus,
+      outbox: repository,
+      worker: { enabled: false }
+    }
+  });
+
+  assert.equal(kernel.services.events, bus);
+  assert.equal(kernel.repositories.outbox, repository);
+  assert.equal(await (kernel.services.outboxDispatcher as { dispatchPending(limit?: number): Promise<number> }).dispatchPending(), 1);
+  assert.deepEqual(emitted, ["sample.created"]);
+  assert.deepEqual(await kernel.observability.diagnostics.collect(), { outbox: { pending: 0 } });
+  assert.deepEqual(await kernel.observability.health.run(), {
+    "outbox.pending": { status: "ok", details: { pending: 0 } }
+  });
+  await kernel.dispose();
+});
+
+class MemoryOutboxRepository implements OutboxRepository {
+  constructor(private readonly messages: OutboxMessage[]) {}
+
+  async append(input: Omit<OutboxMessage, "id" | "createdAt" | "dispatchedAt">): Promise<OutboxMessage> {
+    const message = {
+      ...input,
+      id: `evt-${this.messages.length + 1}`,
+      createdAt: new Date().toISOString()
+    };
+    this.messages.push(message);
+    return message;
+  }
+
+  async listPending(limit = 100): Promise<OutboxMessage[]> {
+    return this.messages.filter((message) => !message.dispatchedAt).slice(0, limit);
+  }
+
+  async markDispatched(id: string, dispatchedAt = new Date().toISOString()): Promise<void> {
+    const message = this.messages.find((candidate) => candidate.id === id);
+    if (message) {
+      message.dispatchedAt = dispatchedAt;
+    }
+  }
+
+  async countPending(): Promise<number> {
+    return (await this.listPending()).length;
+  }
+}
 
 test("foundry kernel starts without identity services", async () => {
   const store = new SQLiteDataStore({ path: ":memory:" });

@@ -18,6 +18,12 @@ export interface DataAdapterCapabilities {
   cursorPagination: boolean;
   migrations: boolean;
   nestedTransactions: boolean;
+  renameCollection: boolean;
+  addField: boolean;
+  renameField: boolean;
+  dropField: boolean;
+  transformRecords: boolean;
+  rawMigrations: boolean;
 }
 
 export interface DataStore {

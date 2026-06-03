@@ -94,11 +94,19 @@ export interface CompleteChallengeCompletedResponse {
 
 export type CompleteChallengeResponse = CompleteChallengeCompletedResponse | BlockedResponse;
 
+export interface OAuthAuthorizationStart {
+  authorizationUrl: string;
+  state: string;
+  expiresAt: string;
+}
+
 export interface OAuthConnection {
   id: string;
   userId: string;
-  provider: string;
+  providerKey: string;
+  providerType: string;
   providerUserId: string;
+  loginEnabled: boolean;
   scopes: string[];
   createdAt: string;
 }

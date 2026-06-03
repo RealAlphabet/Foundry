@@ -69,7 +69,13 @@ export class SQLiteDataStore implements DataStore {
     json: true,
     cursorPagination: true,
     migrations: true,
-    nestedTransactions: true
+    nestedTransactions: true,
+    renameCollection: true,
+    addField: true,
+    renameField: true,
+    dropField: true,
+    transformRecords: true,
+    rawMigrations: true
   };
 
   readonly db: SQLiteDatabase;

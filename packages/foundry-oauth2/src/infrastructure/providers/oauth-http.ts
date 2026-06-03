@@ -3,6 +3,12 @@ import type { OAuthTokenSet, OAuthUserInfo } from "../../core/index.js";
 export interface OAuthClientConfig {
   clientId: string;
   clientSecret: string;
+  providerKey?: string;
+  defaultScopes?: string[];
+  allowedRedirectUris?: readonly string[];
+  login?: {
+    enabledByDefault?: boolean;
+  };
 }
 
 export async function postForm<T>(url: string, body: Record<string, string>): Promise<T> {

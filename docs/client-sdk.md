@@ -116,12 +116,13 @@ Une application peut afficher les sessions avec :
 Demarrer une connexion Google :
 
 ```ts
-const { authorizationUrl, state } = await foundation.oauth2.connect(
+const { authorizationUrl, state, expiresAt } = await foundation.oauth2.connect(
   "google",
   "http://localhost:5173/oauth2/google/callback"
 );
 
 sessionStorage.setItem("oauth_state", state);
+sessionStorage.setItem("oauth_state_expires_at", expiresAt);
 window.location.href = authorizationUrl;
 ```
 
@@ -138,7 +139,36 @@ if (params.get("state") !== expectedState) {
 const connection = await foundation.oauth2.complete(
   "google",
   params.get("code")!,
+  expectedState,
   "http://localhost:5173/oauth2/google/callback"
+);
+```
+
+Demarrer un login OAuth2 :
+
+```ts
+const started = await foundation.oauth2.startLogin(
+  "google",
+  "http://localhost:5173/oauth2/google/login/callback"
+);
+
+sessionStorage.setItem("oauth_login_state", started.state);
+window.location.href = started.authorizationUrl;
+```
+
+Finaliser le login OAuth2 :
+
+```ts
+const loginState = sessionStorage.getItem("oauth_login_state");
+if (params.get("state") !== loginState) {
+  throw new Error("Invalid OAuth state");
+}
+
+const auth = await foundation.oauth2.completeLogin(
+  "google",
+  params.get("code")!,
+  loginState,
+  "http://localhost:5173/oauth2/google/login/callback"
 );
 ```
 

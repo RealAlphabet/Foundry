@@ -1,5 +1,5 @@
 import type { FoundationHttpClient } from "./http.js";
-import type { OAuthConnection } from "./types.js";
+import type { AuthResponse, OAuthAuthorizationStart, OAuthConnection } from "./types.js";
 
 export class OAuthClient {
   constructor(
@@ -7,23 +7,38 @@ export class OAuthClient {
     private readonly basePath = "/oauth2"
   ) {}
 
-  async connect(provider: string, redirectUri: string, scopes?: string[]): Promise<{ authorizationUrl: string; state: string }> {
+  async connect(providerKey: string, redirectUri: string, scopes?: string[]): Promise<OAuthAuthorizationStart> {
     const query = new URLSearchParams({ redirectUri });
     if (scopes?.length) {
       query.set("scopes", scopes.join(" "));
     }
-    return this.http.request(`${this.basePath}/${provider}/authorize?${query.toString()}`);
+    return this.http.request(`${this.basePath}/${providerKey}/authorize?${query.toString()}`);
   }
 
-  async complete(provider: string, code: string, redirectUri: string): Promise<OAuthConnection> {
+  async complete(providerKey: string, code: string, state: string, redirectUri: string): Promise<OAuthConnection> {
     const response = await this.http.request<{ connection: OAuthConnection }>(
-      `${this.basePath}/${provider}/callback`,
+      `${this.basePath}/${providerKey}/callback`,
       {
         method: "POST",
-        body: JSON.stringify({ code, redirectUri })
+        body: JSON.stringify({ code, state, redirectUri })
       }
     );
     return response.connection;
+  }
+
+  async startLogin(providerKey: string, redirectUri: string, scopes?: string[]): Promise<OAuthAuthorizationStart> {
+    const query = new URLSearchParams({ redirectUri });
+    if (scopes?.length) {
+      query.set("scopes", scopes.join(" "));
+    }
+    return this.http.request(`${this.basePath}/${providerKey}/login/authorize?${query.toString()}`);
+  }
+
+  completeLogin(providerKey: string, code: string, state: string, redirectUri: string): Promise<AuthResponse> {
+    return this.http.request(`${this.basePath}/${providerKey}/login/callback`, {
+      method: "POST",
+      body: JSON.stringify({ code, state, redirectUri })
+    });
   }
 
   async list(): Promise<OAuthConnection[]> {

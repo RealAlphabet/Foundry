@@ -64,6 +64,7 @@ export class FoundryModuleRegistry implements FoundryModuleRuntimeRegistry {
     this.registerAcl(module);
     await this.registerData(module);
     this.registerObservability(module);
+    this.registerWorkers(module);
 
     await module.register(this.runtime);
   }
@@ -155,6 +156,12 @@ export class FoundryModuleRegistry implements FoundryModuleRuntimeRegistry {
       if (typeof provider !== "string") {
         this.runtime.observability.diagnostics.register(provider);
       }
+    }
+  }
+
+  private registerWorkers(module: FoundryModule): void {
+    for (const worker of module.workers ?? []) {
+      this.runtime.lifecycle.registerWorker(worker);
     }
   }
 }

@@ -1,0 +1,52 @@
+import type { EntityId, User } from "foundry-auth";
+import type { OAuthProviderKey, OAuthProviderType, OAuthUserInfo } from "./types.js";
+
+export interface OAuth2PolicyBaseInput {
+  providerKey: OAuthProviderKey;
+  providerType: OAuthProviderType;
+  providerUserId: string;
+  profile: OAuthUserInfo;
+  metadata?: Record<string, unknown>;
+}
+
+export interface OAuth2ConnectionPolicyInput extends OAuth2PolicyBaseInput {
+  subject: { type: "user"; id: EntityId };
+}
+
+export type OAuth2ConnectionPolicyDecision =
+  | { effect: "allow"; loginEnabled?: boolean }
+  | { effect: "link_to_user"; loginEnabled?: boolean }
+  | { effect: "deny"; reason: string; message?: string };
+
+export interface OAuth2ConnectionPolicy {
+  evaluate(input: OAuth2ConnectionPolicyInput): Promise<OAuth2ConnectionPolicyDecision>;
+}
+
+export interface OAuth2LoginPolicyInput extends OAuth2PolicyBaseInput {
+  connectionId: EntityId;
+  subject: { type: "user"; id: EntityId };
+}
+
+export type OAuth2LoginPolicyDecision =
+  | { effect: "allow" }
+  | { effect: "authenticate_connection" }
+  | { effect: "deny"; reason: string; message?: string };
+
+export interface OAuth2LoginPolicy {
+  evaluate(input: OAuth2LoginPolicyInput): Promise<OAuth2LoginPolicyDecision>;
+}
+
+export type OAuth2ProvisioningPolicyDecision =
+  | { effect: "create_user"; loginEnabled?: boolean }
+  | { effect: "link_to_user"; subject: { type: "user"; id: EntityId }; loginEnabled?: boolean }
+  | { effect: "deny"; reason: string; message?: string };
+
+export interface OAuth2ProvisioningPolicy {
+  evaluate(input: OAuth2PolicyBaseInput): Promise<OAuth2ProvisioningPolicyDecision>;
+}
+
+export interface OAuth2UserProvisionerInput extends OAuth2PolicyBaseInput {}
+
+export interface OAuth2UserProvisioner {
+  createUserFromOAuth2(input: OAuth2UserProvisionerInput): Promise<User>;
+}

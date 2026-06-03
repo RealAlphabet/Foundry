@@ -106,8 +106,23 @@ capabilities: {
   json: boolean;
   cursorPagination: boolean;
   migrations: boolean;
+  nestedTransactions: boolean;
+  renameCollection: boolean;
+  addField: boolean;
+  renameField: boolean;
+  dropField: boolean;
+  transformRecords: boolean;
+  rawMigrations: boolean;
 }
 ```
+
+Ces flags ne sont pas decoratifs. Un adapter qui ne peut pas garantir une operation doit soit :
+
+- l'emuler proprement ;
+- fournir une strategie plus forte ;
+- refuser explicitement avec une erreur claire.
+
+Il ne doit pas pretendre supporter une operation seulement parce que le type TypeScript existe.
 
 ## Runtime Global
 
@@ -158,6 +173,8 @@ requires: {
   transactions: "full"
 }
 ```
+
+Etat implementation : `ActionPipeline` peut exiger `transaction: "required"` et `createFoundryKernel(...)` branche un transaction manager global quand un `DataStore` est fourni.
 
 ## Migrations
 

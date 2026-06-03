@@ -212,14 +212,16 @@ Un utilisateur ne peut revoquer que ses propres sessions.
 Demarrer le flow :
 
 ```txt
-GET /oauth2/:provider/authorize?redirectUri=http://localhost:5173/oauth2/google/callback
+GET /oauth2/:providerKey/authorize?redirectUri=http://localhost:5173/oauth2/google/callback
 Authorization: Bearer <token>
 ```
 
-Providers MVP :
+`providerKey` est l'instance OAuth2 configuree, par exemple :
 
 - `google`
 - `discord`
+- `discord-login`
+- `discord-community`
 
 Reponse :
 
@@ -235,7 +237,7 @@ Le client doit conserver et verifier `state` au retour du provider.
 Finaliser le flow :
 
 ```txt
-POST /oauth2/:provider/callback
+POST /oauth2/:providerKey/callback
 Authorization: Bearer <token>
 ```
 
@@ -244,6 +246,7 @@ Body :
 ```json
 {
   "code": "provider-code",
+  "state": "state-returned-by-authorize",
   "redirectUri": "http://localhost:5173/oauth2/google/callback"
 }
 ```
@@ -263,18 +266,29 @@ Authorization: Bearer <token>
 ```
 
 Les tokens OAuth sont chiffres avec AES-256-GCM avant stockage.
+Une connexion stocke aussi `providerType`, `providerKey`, `providerUserId` et `loginEnabled`.
 
 Login OAuth2 sur une connexion deja liee :
 
 ```txt
-GET /oauth2/:provider/login/authorize?redirectUri=http://localhost:5173/oauth2/google/login/callback
+GET /oauth2/:providerKey/login/authorize?redirectUri=http://localhost:5173/oauth2/google/login/callback
 ```
 
 ```txt
-POST /oauth2/:provider/login/callback
+POST /oauth2/:providerKey/login/callback
 ```
 
-Le login OAuth2 passe par `oauth2.login.complete`, applique les policies configurees, puis delegue l'emission de session a `foundry-auth`.
+Body :
+
+```json
+{
+  "code": "provider-code",
+  "state": "state-returned-by-authorize",
+  "redirectUri": "http://localhost:5173/oauth2/google/login/callback"
+}
+```
+
+Le login OAuth2 passe par `oauth2.login.complete`, exige `loginEnabled === true`, applique les policies configurees, puis delegue l'emission de session a `foundry-auth`.
 
 ## TOTP
 

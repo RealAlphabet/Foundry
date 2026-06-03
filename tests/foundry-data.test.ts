@@ -15,6 +15,28 @@ registerDataRepositoryContractTests({
   }
 });
 
+test("SQLiteDataStore: declares production data capabilities explicitly", () => {
+  const store = new SQLiteDataStore({ path: ":memory:" });
+  try {
+    assert.deepEqual(store.capabilities, {
+      transactions: "full",
+      uniqueIndexes: true,
+      json: true,
+      cursorPagination: true,
+      migrations: true,
+      nestedTransactions: true,
+      renameCollection: true,
+      addField: true,
+      renameField: true,
+      dropField: true,
+      transformRecords: true,
+      rawMigrations: true
+    });
+  } finally {
+    store.close();
+  }
+});
+
 test("SQLiteDataStore: raw sqlite migration adapter receives the scoped execution context", async () => {
   const store = new SQLiteDataStore({ path: ":memory:" });
   try {

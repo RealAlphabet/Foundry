@@ -2,7 +2,7 @@ import type {
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
-import type { AccountLinkingPolicy, AuthenticationService, SessionIssuer } from "foundry-auth";
+import type { AuthenticationService, SessionIssuer } from "foundry-auth";
 import { AesGcmSecretCipher } from "foundry-auth";
 import type { EventBus } from "foundry-events";
 import type { DataStore } from "foundry-data";
@@ -11,6 +11,11 @@ import { createOAuth2ActionDefinitions } from "./actions.js";
 import {
   OAuthProviderRegistry,
   OAuthService,
+  type OAuth2ConnectionPolicy,
+  type OAuth2LoginPolicy,
+  type OAuth2ProvisioningPolicy,
+  type OAuth2UserProvisioner,
+  type OAuthAuthorizationFlowRepository,
   type OAuthConnectionRepository,
   type OAuthProviderStrategy
 } from "./core/index.js";
@@ -29,12 +34,22 @@ export interface OAuth2ModuleOptions {
   providers?: OAuth2ProviderInput[];
   google?: OAuthClientConfig;
   discord?: OAuthClientConfig;
+  allowedRedirectUris?: readonly string[];
+  authorizationFlowTtlMs?: number;
   repositories?: {
     connections?: OAuthConnectionRepository;
+    authorizationFlows?: OAuthAuthorizationFlowRepository;
   };
   actionPolicies?: OAuth2ActionPolicyMap;
   login?: {
-    accountLinkingPolicy?: AccountLinkingPolicy;
+    policy?: OAuth2LoginPolicy;
+  };
+  connection?: {
+    policy?: OAuth2ConnectionPolicy;
+  };
+  provisioning?: {
+    policy?: OAuth2ProvisioningPolicy;
+    userProvisioner?: OAuth2UserProvisioner;
   };
 }
 
@@ -53,6 +68,7 @@ export interface OAuth2ModuleServices {
 
 export interface OAuth2ModuleRepositories {
   connections: OAuthConnectionRepository;
+  authorizationFlows: OAuthAuthorizationFlowRepository;
 }
 
 export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
@@ -80,10 +96,20 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
       const oauth = new OAuthService(
         registry,
         repositories.connections,
+        repositories.authorizationFlows,
         new AesGcmSecretCipher(options.encryptionKey),
         events,
         sessionIssuer,
-        options.login?.accountLinkingPolicy
+        {
+          connection: options.connection?.policy,
+          login: options.login?.policy,
+          provisioning: options.provisioning?.policy
+        },
+        options.provisioning?.userProvisioner,
+        {
+          allowedRedirectUris: options.allowedRedirectUris,
+          authorizationFlowTtlMs: options.authorizationFlowTtlMs
+        }
       );
       module.services = { oauth, providers: registry };
       module.repositories = repositories;
@@ -102,14 +128,21 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
 }
 
 function createOAuth2Repositories(options: OAuth2ModuleOptions, runtime: FoundryRuntime): OAuth2ModuleRepositories {
-  if (options.repositories?.connections) {
-    return { connections: options.repositories.connections };
-  }
   const store = options.data ?? runtime.data?.store;
-  if (!store) {
+  if (options.repositories?.connections && options.repositories.authorizationFlows) {
+    return {
+      connections: options.repositories.connections,
+      authorizationFlows: options.repositories.authorizationFlows
+    };
+  }
+  if (!store && (!options.repositories?.connections || !options.repositories.authorizationFlows)) {
     throw new Error("Foundry OAuth2 requires a FoundryDataRuntime or an explicit DataStore");
   }
-  return createDataOAuth2Repositories(store);
+  const dataRepositories = store ? createDataOAuth2Repositories(store) : undefined;
+  return {
+    connections: options.repositories?.connections ?? dataRepositories!.connections,
+    authorizationFlows: options.repositories?.authorizationFlows ?? dataRepositories!.authorizationFlows
+  };
 }
 
 function createOAuthProviderRegistry(options: OAuth2ModuleOptions): OAuthProviderRegistry {

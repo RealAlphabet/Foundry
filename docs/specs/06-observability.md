@@ -18,7 +18,11 @@ foundry-observability-sentry
 Etat actuel :
 
 - `foundry-observability` existe ;
-- Core re-exporte encore les contrats depuis `foundation-core` pour compatibilite ;
+- `createNoopObservability` reste le defaut ;
+- `ConsoleLogger` fournit un logger JSON structure optionnel ;
+- `MemoryMetricsSink` fournit des metrics en memoire pour dev/tests ;
+- le kernel expose `/health/details` et `/diagnostics` ;
+- le kernel enregistre health/diagnostics outbox si une outbox globale est configuree ;
 - les adapters OpenTelemetry, Prometheus et Sentry restent hors cycle actuel.
 
 ## Contrats
@@ -45,6 +49,21 @@ Raisons :
 - cout runtime minimal ;
 - tests simples ;
 - adoption progressive.
+
+Exemple dev :
+
+```ts
+import { ConsoleLogger, MemoryMetricsSink } from "foundry-observability";
+
+const metrics = new MemoryMetricsSink();
+
+const foundry = createFoundryKernel({
+  observability: {
+    logger: new ConsoleLogger({ level: "info" }),
+    metrics
+  }
+});
+```
 
 ## Metrics standards
 

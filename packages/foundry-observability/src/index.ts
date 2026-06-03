@@ -66,6 +66,89 @@ export interface FoundryObservability {
   diagnostics: DiagnosticsRegistry;
 }
 
+export interface ConsoleLoggerOptions {
+  writer?: (line: string) => void;
+  level?: "debug" | "info" | "warn" | "error";
+}
+
+const logLevelWeight = {
+  debug: 10,
+  info: 20,
+  warn: 30,
+  error: 40
+} as const;
+
+export class ConsoleLogger implements Logger {
+  private readonly writer: (line: string) => void;
+  private readonly minLevel: keyof typeof logLevelWeight;
+
+  constructor(options: ConsoleLoggerOptions = {}) {
+    this.writer = options.writer ?? ((line) => console.log(line));
+    this.minLevel = options.level ?? "info";
+  }
+
+  debug(event: LogEvent): void {
+    this.write("debug", event);
+  }
+
+  info(event: LogEvent): void {
+    this.write("info", event);
+  }
+
+  warn(event: LogEvent): void {
+    this.write("warn", event);
+  }
+
+  error(event: LogEvent): void {
+    this.write("error", event);
+  }
+
+  private write(level: keyof typeof logLevelWeight, event: LogEvent): void {
+    if (logLevelWeight[level] < logLevelWeight[this.minLevel]) return;
+    this.writer(JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level,
+      message: event.message,
+      module: event.module,
+      action: event.action,
+      attributes: event.attributes,
+      error: serializeError(event.error)
+    }));
+  }
+}
+
+export interface MetricPoint {
+  name: string;
+  kind: "counter" | "histogram" | "gauge";
+  value: number;
+  tags?: ObservabilityAttributes;
+  observedAt: string;
+}
+
+export class MemoryMetricsSink implements MetricsSink {
+  private readonly points: MetricPoint[] = [];
+
+  increment(name: string, value = 1, tags?: ObservabilityAttributes): void {
+    this.points.push(metricPoint(name, "counter", value, tags));
+  }
+
+  observe(name: string, value: number, tags?: ObservabilityAttributes): void {
+    this.points.push(metricPoint(name, "histogram", value, tags));
+  }
+
+  gauge(name: string, value: number, tags?: ObservabilityAttributes): void {
+    this.points.push(metricPoint(name, "gauge", value, tags));
+  }
+
+  snapshot(): MetricPoint[] {
+    return [...this.points];
+  }
+
+  clear(): void {
+    this.points.length = 0;
+  }
+}
+
 class NoopLogger implements Logger {
   debug(): void {}
   info(): void {}
@@ -134,4 +217,31 @@ export function createNoopObservability(overrides: Partial<FoundryObservability>
     health: overrides.health ?? new MemoryHealthCheckRegistry(),
     diagnostics: overrides.diagnostics ?? new MemoryDiagnosticsRegistry()
   };
+}
+
+function metricPoint(
+  name: string,
+  kind: MetricPoint["kind"],
+  value: number,
+  tags?: ObservabilityAttributes
+): MetricPoint {
+  return {
+    name,
+    kind,
+    value,
+    tags,
+    observedAt: new Date().toISOString()
+  };
+}
+
+function serializeError(error: unknown): unknown {
+  if (!error) return undefined;
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack
+    };
+  }
+  return error;
 }

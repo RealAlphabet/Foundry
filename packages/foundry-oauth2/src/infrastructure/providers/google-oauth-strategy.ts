@@ -21,9 +21,16 @@ type GoogleUserResponse = {
 };
 
 export class GoogleOAuthStrategy implements OAuthProviderStrategy {
-  readonly provider = "google";
+  readonly providerType = "google";
+  readonly providerKey: string;
+  readonly allowedRedirectUris?: readonly string[];
+  readonly login?: OAuthProviderStrategy["login"];
 
-  constructor(private readonly config: OAuthClientConfig) {}
+  constructor(private readonly config: OAuthClientConfig) {
+    this.providerKey = config.providerKey ?? "google";
+    this.allowedRedirectUris = config.allowedRedirectUris;
+    this.login = config.login;
+  }
 
   getAuthorizationUrl(input: OAuthAuthorizationRequest): string {
     const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -32,18 +39,29 @@ export class GoogleOAuthStrategy implements OAuthProviderStrategy {
     url.searchParams.set("response_type", "code");
     url.searchParams.set("state", input.state);
     url.searchParams.set("access_type", "offline");
-    url.searchParams.set("scope", (input.scopes ?? ["openid", "email", "profile"]).join(" "));
+    url.searchParams.set(
+      "scope",
+      (input.scopes ?? this.config.defaultScopes ?? ["openid", "email", "profile"]).join(" ")
+    );
+    if (input.codeChallenge) {
+      url.searchParams.set("code_challenge", input.codeChallenge);
+      url.searchParams.set("code_challenge_method", input.codeChallengeMethod ?? "S256");
+    }
     return url.toString();
   }
 
   async exchangeCodeForTokens(input: OAuthCodeExchangeRequest): Promise<OAuthTokenSet> {
-    const raw = await postForm<GoogleTokenResponse>("https://oauth2.googleapis.com/token", {
+    const body: Record<string, string> = {
       client_id: this.config.clientId,
       client_secret: this.config.clientSecret,
       code: input.code,
       redirect_uri: input.redirectUri,
       grant_type: "authorization_code"
-    });
+    };
+    if (input.codeVerifier) {
+      body.code_verifier = input.codeVerifier;
+    }
+    const raw = await postForm<GoogleTokenResponse>("https://oauth2.googleapis.com/token", body);
     return toTokenSet(raw);
   }
 
@@ -69,4 +87,8 @@ export class GoogleOAuthStrategy implements OAuthProviderStrategy {
       avatarUrl: raw.picture
     });
   }
+}
+
+export function createGoogleOAuth2Provider(config: OAuthClientConfig): GoogleOAuthStrategy {
+  return new GoogleOAuthStrategy(config);
 }
