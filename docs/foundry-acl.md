@@ -59,6 +59,28 @@ const acl = new AclRuleRegistry([
 
 L'ActionPipeline ne doit pas charger lui-meme les ressources metier.
 
+Le resource loader sert a transformer une cible minimale d'action :
+
+```ts
+{ type: "storage.object", id: "object-1" }
+```
+
+en ressource autorisable :
+
+```ts
+{
+  type: "storage.object",
+  id: "object-1",
+  owner: { type: "user", id: "user-2" },
+  attributes: {
+    bucketId: "bucket-1",
+    contentType: "image/png"
+  }
+}
+```
+
+Sans loader, l'ACL ne voit qu'un type et un id. Elle ne peut pas savoir qui possede la ressource, a quel bucket elle appartient, si elle est supprimee, ou quels attributs doivent entrer dans la decision.
+
 Un module fournit un loader :
 
 ```ts

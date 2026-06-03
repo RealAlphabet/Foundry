@@ -1,4 +1,5 @@
 export * from "./api/index.js";
+export * from "./acl/index.js";
 export * from "./core/errors.js";
 export * from "./core/provider.js";
 export * from "./core/repositories.js";

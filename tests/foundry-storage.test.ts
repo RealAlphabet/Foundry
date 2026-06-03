@@ -7,7 +7,9 @@ import {
   ActionPipeline,
   ConflictError
 } from "../src/index.js";
+import { AclRuleRegistry, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import {
+  createStorageAclResourceLoaders,
   createStorageServices,
   LocalStorageProvider,
   SQLiteStoragePersistence,
@@ -177,6 +179,103 @@ test("storage service transaction rolls back duplicate bucket creation", async (
     await services.buckets.create({ key: "duplicates" });
     await assert.rejects(() => services.buckets.create({ key: "duplicates" }), ConflictError);
     assert.equal((await services.buckets.list()).length, 1);
+  } finally {
+    persistence.close();
+  }
+});
+
+test("storage ACL loaders resolve bucket object and upload session resources", async () => {
+  const { persistence, services } = setup();
+  try {
+    const bucket = await services.buckets.create({
+      key: "secure",
+      owner: user(),
+      uploadPolicy: { maxSizeBytes: 100 }
+    });
+    const upload = await services.objects.createUpload(user(), {
+      bucketId: bucket.id,
+      objectKey: "private/file.txt",
+      size: 12,
+      contentType: "text/plain"
+    });
+    const object = await services.objects.completeUpload(user(), {
+      uploadSessionId: upload.session.id,
+      size: 12,
+      contentType: "text/plain"
+    });
+    const loaders = createStorageAclResourceLoaders(persistence);
+
+    const bucketResource = await loaders.resolve({
+      action: "storage.object.create_upload",
+      ref: { type: "storage.bucket", id: bucket.key },
+      now: new Date()
+    });
+    const objectResource = await loaders.resolve({
+      action: "storage.object.delete",
+      ref: { type: "storage.object", id: object.id },
+      now: new Date()
+    });
+    const uploadResource = await loaders.resolve({
+      action: "storage.object.complete_upload",
+      ref: { type: "storage.upload_session", id: upload.session.id },
+      now: new Date()
+    });
+
+    assert.equal(bucketResource?.owner?.id, "user-1");
+    assert.equal(bucketResource?.attributes?.key, "secure");
+    assert.equal(objectResource?.owner?.id, "user-1");
+    assert.equal(objectResource?.attributes?.bucketId, bucket.id);
+    assert.equal(uploadResource?.owner?.id, "user-1");
+    assert.equal(uploadResource?.attributes?.status, "completed");
+  } finally {
+    persistence.close();
+  }
+});
+
+test("storage ACL loaders can protect storage actions through the action pipeline", async () => {
+  const { persistence, services } = setup();
+  try {
+    await services.buckets.create({ key: "protected" });
+    const upload = await services.objects.createUpload(user("owner"), {
+      bucketKey: "protected",
+      objectKey: "owned.txt",
+      size: 12
+    });
+    const object = await services.objects.completeUpload(user("owner"), {
+      uploadSessionId: upload.session.id,
+      size: 12
+    });
+    const acl = new AclRuleRegistry([
+      defineAclRule({
+        name: "storage.object.owner-only-delete",
+        evaluate(ctx) {
+          if (ctx.action !== "storage.object.delete") return { allowed: true };
+          return ctx.resource.owner?.type === ctx.subject.type && ctx.resource.owner.id === ctx.subject.id
+            ? { allowed: true }
+            : { allowed: false, reason: "storage_object_delete_forbidden", publicMessage: "Only the owner can delete this object" };
+        }
+      })
+    ]);
+    const pipeline = new ActionPipeline({
+      acl: {
+        engine: acl,
+        resources: createStorageAclResourceLoaders(persistence)
+      }
+    });
+    pipeline.register({ name: "storage.object.delete", acl: "required" });
+
+    const result = await pipeline.run(
+      "storage.object.delete",
+      { userId: "intruder", target: { type: "storage.object", id: object.id } },
+      () => services.objects.delete(user("intruder"), object.id)
+    );
+
+    assert.deepEqual(result, {
+      status: "blocked",
+      reason: "storage_object_delete_forbidden",
+      message: "Only the owner can delete this object"
+    });
+    assert.equal((await services.objects.list(user("owner"))).items.length, 1);
   } finally {
     persistence.close();
   }
