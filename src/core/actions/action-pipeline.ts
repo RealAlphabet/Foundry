@@ -4,9 +4,12 @@ import type { PolicyEngine, PolicySet } from "foundry-policy";
 import type {
   ActionCheck,
   ActionContext,
+  ActionDecision,
   ActionDefinition,
   ActionHooks,
   ActionAclMode,
+  ActionChallenge,
+  ActionChallengeMode,
   ActionAclPipelinePort,
   ActionInterruption,
   ActionName,
@@ -72,6 +75,7 @@ export class ActionPipeline implements ActionRunner {
     const policySet = mergePolicySets(definition?.policies, options.policies);
     const aclMode = options.acl ?? definition?.acl ?? "none";
     const checks = [...(definition?.checks ?? []), ...(options.checks ?? [])];
+    const challengeMode = options.challengeMode ?? definition?.challengeMode ?? "first_required";
     const consumeFlowOnSuccess = options.consumeFlowOnSuccess ?? definition?.consumeFlowOnSuccess ?? false;
     const span = this.observability.tracer.startSpan("foundry.action.run", {
       action,
@@ -102,7 +106,7 @@ export class ActionPipeline implements ActionRunner {
         return aclInterruption;
       }
 
-      const checkInterruption = await this.evaluateChecks(checks, normalized);
+      const checkInterruption = await this.evaluateChecks(checks, normalized, challengeMode);
       if (checkInterruption) {
         await this.recordInterruption(hooks, normalized, checkInterruption, started);
         span.end();
@@ -224,8 +228,13 @@ export class ActionPipeline implements ActionRunner {
 
   private async evaluateChecks(
     checks: ActionCheck[],
-    context: NormalizedActionContext
+    context: NormalizedActionContext,
+    challengeMode: ActionChallengeMode
   ): Promise<ActionInterruption | null> {
+    const collected: ActionChallenge[] = [];
+    let collectedFlowId: string | undefined;
+    let collectedExpiresAt: string | undefined;
+
     for (const check of checks) {
       const decision = await check.evaluate(context);
       if (decision.effect === "allow") continue;
@@ -237,13 +246,32 @@ export class ActionPipeline implements ActionRunner {
           retryAfterSeconds: decision.retryAfterSeconds
         };
       }
+
+      const challenges = normalizeActionChallenges(decision);
+      if (challengeMode === "collect_challenges") {
+        collected.push(...challenges);
+        collectedFlowId ??= decision.flowId;
+        collectedExpiresAt ??= decision.expiresAt;
+        continue;
+      }
+
       return {
         status: "challenge_required",
         flowId: decision.flowId,
-        challenges: [decision.challenge],
+        challenges,
         expiresAt: decision.expiresAt
       };
     }
+
+    if (collected.length > 0 && collectedFlowId && collectedExpiresAt) {
+      return {
+        status: "challenge_required",
+        flowId: collectedFlowId,
+        challenges: collected,
+        expiresAt: collectedExpiresAt
+      };
+    }
+
     return null;
   }
 
@@ -267,4 +295,10 @@ export class ActionPipeline implements ActionRunner {
     this.observability.metrics.increment("foundry.action.run", 1, tags);
     this.observability.metrics.observe("foundry.action.duration_ms", Date.now() - started, tags);
   }
+}
+
+function normalizeActionChallenges(
+  decision: Extract<ActionDecision, { effect: "challenge" }>
+): ActionChallenge[] {
+  return decision.challenges ?? (decision.challenge ? [decision.challenge] : []);
 }

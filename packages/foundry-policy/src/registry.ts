@@ -60,6 +60,7 @@ export class PolicyRegistry<TContext extends PolicyContext = PolicyContext> impl
           challenge: true,
           policyName: ref.name,
           challengeDefinition: decision.challenge,
+          challengeDefinitions: normalizePolicyChallenges(decision),
           flowId: decision.flowId,
           expiresAt: decision.expiresAt,
           evaluations
@@ -134,6 +135,10 @@ export class PolicyRegistry<TContext extends PolicyContext = PolicyContext> impl
       };
     }
   }
+}
+
+function normalizePolicyChallenges(decision: Extract<PolicyDecision, { effect: "challenge" }>) {
+  return decision.challenges ?? (decision.challenge ? [decision.challenge] : []);
 }
 
 export class PolicyRegistryError extends Error {

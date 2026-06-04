@@ -11,6 +11,7 @@
     "foundation-core": "file:../..",
     "foundry-data": "file:../foundry-data",
     "foundry-governance": "file:../foundry-governance",
+    "foundry-security": "file:../foundry-security",
     "otplib": "^12.0.1",
     "zod": "^3.24.2"
   },

@@ -1,6 +1,6 @@
 # Security flows
 
-`foundry-auth` utilise des flows d'authentification multi-etapes.
+`foundry-auth` utilise les flows multi-etapes fournis par `foundry-security`.
 
 Un appel comme `auth.login(email, password)` ne doit pas supposer que la session est toujours creee immediatement. Selon la policy de securite, il peut aussi demander un challenge ou bloquer la requete.
 
@@ -36,7 +36,12 @@ Un `SecurityCheck` peut prendre trois decisions :
 type SecurityDecision =
   | { effect: "allow" }
   | { effect: "deny"; reason: string; message?: string; retryAfterSeconds?: number }
-  | { effect: "challenge"; challenge: SecurityChallenge; expiresAt?: string };
+  | {
+      effect: "challenge";
+      challenge?: SecurityChallenge;
+      challenges?: SecurityChallenge[];
+      expiresAt?: string;
+    };
 ```
 
 Cela permet de modeliser :
@@ -132,4 +137,4 @@ Le client recoit :
 }
 ```
 
-Le flow de completion de challenge sera partage par TOTP, backup code, passkey, captcha et challenges custom.
+Le flow de completion de challenge est partage par TOTP, backup code, passkey, captcha et challenges custom.

@@ -48,7 +48,8 @@ export type PolicyDecision =
     }
   | {
       effect: "challenge";
-      challenge: PolicyChallenge;
+      challenge?: PolicyChallenge;
+      challenges?: PolicyChallenge[];
       flowId: string;
       expiresAt: string;
       metadata?: Record<string, unknown>;
@@ -94,7 +95,8 @@ export type PolicyEvaluationResult =
   | {
       challenge: true;
       policyName: string;
-      challengeDefinition: PolicyChallenge;
+      challengeDefinition?: PolicyChallenge;
+      challengeDefinitions: PolicyChallenge[];
       flowId: string;
       expiresAt: string;
       evaluations: PolicyEvaluation[];

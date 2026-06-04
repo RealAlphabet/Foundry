@@ -11,7 +11,7 @@ Cet exemple montre comment proteger Storage avec les mecanismes disponibles aujo
 ```ts
 import { randomBytes } from "node:crypto";
 import { createFoundryIdentityPreset } from "foundry-identity";
-import { MemoryRateLimitStore, RateLimitCheck } from "foundry-auth";
+import { MemoryRateLimitStore, RateLimitCheck } from "foundry-security";
 import { definePolicy, PolicyRegistry } from "foundry-policy";
 import { createStorageModule, SQLiteStoragePersistence } from "foundry-storage";
 

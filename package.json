@@ -9,6 +9,7 @@
     "packages/foundry-data",
     "packages/foundry-acl",
     "packages/foundry-policy",
+    "packages/foundry-security",
     "packages/foundry-events",
     "packages/foundry-observability",
     "packages/foundry-governance",

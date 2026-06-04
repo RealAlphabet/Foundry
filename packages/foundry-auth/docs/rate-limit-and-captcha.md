@@ -1,6 +1,14 @@
 # Rate limit et captcha
 
-`foundry-auth` fournit des strategies pretes a l'emploi, mais le projet consommateur doit pouvoir coder sa propre logique.
+`foundry-security` fournit les primitives generiques. `foundry-auth` les consomme pour ses flows et garde des presets Auth prets a l'emploi.
+
+Nouveau code generique :
+
+```ts
+import { CaptchaCheck, MemoryRateLimitStore, RateLimitCheck } from "foundry-security";
+```
+
+`foundry-auth` re-exporte encore ces types pour compatibilite, mais les modules non Auth devraient importer depuis `foundry-security`.
 
 ## SecurityCheck
 

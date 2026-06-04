@@ -5,6 +5,7 @@ import type { PolicyEngine, PolicySet } from "foundry-policy";
 export type ActionName = string & {};
 export type ActionTransactionMode = "required" | "optional" | "none";
 export type ActionAclMode = "required" | "optional" | "none";
+export type ActionChallengeMode = "first_required" | "collect_challenges";
 
 export interface ActionContext {
   action?: ActionName;
@@ -64,7 +65,8 @@ export type ActionDecision =
     }
   | {
       effect: "challenge";
-      challenge: ActionChallenge;
+      challenge?: ActionChallenge;
+      challenges?: ActionChallenge[];
       flowId: string;
       expiresAt: string;
     };
@@ -115,6 +117,7 @@ export interface ActionDefinition {
   policies?: PolicySet;
   acl?: ActionAclMode;
   checks?: ActionCheck[];
+  challengeMode?: ActionChallengeMode;
   hooks?: ActionHooks;
   security?: boolean;
   consumeFlowOnSuccess?: boolean;
@@ -126,6 +129,7 @@ export interface ActionRunOptions {
   policies?: PolicySet;
   acl?: ActionAclMode;
   checks?: ActionCheck[];
+  challengeMode?: ActionChallengeMode;
   hooks?: ActionHooks;
   security?: boolean;
   consumeFlowOnSuccess?: boolean;

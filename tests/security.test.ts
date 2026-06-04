@@ -15,6 +15,11 @@ import {
   FlowConcurrencyCheck,
   MemoryRateLimitStore
 } from "../packages/foundry-auth/src/index.js";
+import {
+  MemorySecurityFlowManager,
+  SecurityPolicyRegistry,
+  SecurityService
+} from "../packages/foundry-security/src/index.js";
 import { SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { AclResourceLoaderRegistry, AclRuleRegistry, defineAclResourceLoader, defineAclRule } from "../packages/foundry-acl/src/index.js";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
@@ -54,6 +59,96 @@ test("action pipeline returns challenges without running the handler", async () 
     challenges: [{ type: "captcha", provider: "turnstile" }],
     expiresAt: "2026-06-03T12:00:00.000Z"
   });
+});
+
+test("action pipeline preserves multiple challenges from a check", async () => {
+  const events: string[] = [];
+  const pipeline = new ActionPipeline();
+
+  const result = await pipeline.run(
+    "storage.object.upload",
+    { subject: { type: "user", id: "user-1" } },
+    () => {
+      events.push("handler");
+      return "uploaded";
+    },
+    {
+      security: false,
+      checks: [
+        {
+          name: "adaptive_security",
+          evaluate() {
+            return {
+              effect: "challenge",
+              flowId: "flow-1",
+              expiresAt: "2026-06-03T12:00:00.000Z",
+              challenges: [
+                { type: "captcha", provider: "turnstile" },
+                { type: "custom", name: "device_trust", payload: { reason: "new_device" } }
+              ]
+            };
+          }
+        }
+      ]
+    }
+  );
+
+  assert.deepEqual(events, []);
+  assert.deepEqual(result, {
+    status: "challenge_required",
+    flowId: "flow-1",
+    expiresAt: "2026-06-03T12:00:00.000Z",
+    challenges: [
+      { type: "captcha", provider: "turnstile" },
+      { type: "custom", name: "device_trust", payload: { reason: "new_device" } }
+    ]
+  });
+});
+
+test("security service can collect multiple challenge checks into one flow", async () => {
+  const flowManager = new MemorySecurityFlowManager();
+  const security = new SecurityService(
+    new SecurityPolicyRegistry({
+      "business.purchase": [
+        {
+          name: "captcha",
+          evaluate() {
+            return {
+              effect: "challenge",
+              challenges: [{ type: "captcha", provider: "turnstile" }]
+            };
+          }
+        },
+        {
+          name: "device_trust",
+          evaluate() {
+            return {
+              effect: "challenge",
+              challenges: [{ type: "custom", name: "device_trust", payload: { reason: "new_device" } }]
+            };
+          }
+        }
+      ]
+    }),
+    undefined,
+    undefined,
+    flowManager,
+    [],
+    [],
+    { challengeMode: "collect_challenges" }
+  );
+
+  const interruption = await security.interruptIfNeeded("business.purchase", {
+    subject: { type: "user", id: "user-1" }
+  });
+
+  assert.equal(interruption?.status, "challenge_required");
+  assert.deepEqual(interruption?.challenges, [
+    { type: "captcha", provider: "turnstile" },
+    { type: "custom", name: "device_trust", payload: { reason: "new_device" } }
+  ]);
+  const flow = await flowManager.get(interruption!.flowId);
+  assert.deepEqual(flow?.challenges, interruption?.challenges);
 });
 
 test("action pipeline wraps required transactions and consumes completed flows", async () => {

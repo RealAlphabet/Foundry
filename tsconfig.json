@@ -27,6 +27,9 @@
       "foundry-policy": [
         "packages/foundry-policy/src/index.ts"
       ],
+      "foundry-security": [
+        "packages/foundry-security/src/index.ts"
+      ],
       "foundry-events": [
         "packages/foundry-events/src/index.ts"
       ],

@@ -22,7 +22,8 @@ export function deny(input: {
 }
 
 export function challenge(input: {
-  challenge: PolicyChallenge;
+  challenge?: PolicyChallenge;
+  challenges?: PolicyChallenge[];
   flowId: string;
   expiresAt: string;
   metadata?: Record<string, unknown>;

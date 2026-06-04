@@ -14,6 +14,7 @@ import type {
   CaptchaProvider,
   RateLimitStore,
   PasswordPolicy,
+  SecurityServiceOptions,
   SecurityPolicyMap,
   SimplePasswordPolicyOptions
 } from "./security/index.js";
@@ -90,6 +91,7 @@ export interface AuthModuleOptions {
     flowManager?: AuthFlowManager;
     captchaProviders?: CaptchaProvider[];
     challengeTtlMs?: number;
+    challengeMode?: SecurityServiceOptions["challengeMode"];
   };
   passkeys?: {
     assertionVerifier?: PasskeyAssertionVerifier;
@@ -297,7 +299,10 @@ function createAuthServices(
         new TotpChallengeVerifier(totp),
         new BackupCodeChallengeVerifier(backupCodes),
         new PasskeyChallengeVerifier(passkeys)
-      ]
+      ],
+      {
+        challengeMode: options.security?.challengeMode
+      }
     );
   const passwordPolicy =
     options.passwordPolicy && "validate" in options.passwordPolicy

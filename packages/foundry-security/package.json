@@ -1,0 +1,8 @@
+{
+  "name": "foundry-security",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-security/src/index.js",
+  "types": "dist/packages/foundry-security/src/index.d.ts",
+  "private": true
+}

@@ -10,8 +10,11 @@ Il porte les responsabilites suivantes :
 - TOTP ;
 - backup codes ;
 - passkeys ;
-- auth flows et challenges ;
-- security checks comme rate limit, captcha et concurrence de flows.
+- methodes d'authentification ;
+- verifiers specialises Auth pour TOTP, backup codes et passkeys ;
+- presets Auth construits avec `foundry-security`.
+
+Les primitives generiques de securite interactive vivent dans [`foundry-security`](../foundry-security/README.md) : rate limit, captcha, flow concurrency, `SecurityService`, `SecurityFlowManager` et challenges multiples.
 
 ## Docs
 

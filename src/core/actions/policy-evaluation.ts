@@ -23,7 +23,7 @@ export function policyResultToInterruption(result: PolicyEvaluationResult): Acti
     return {
       status: "challenge_required",
       flowId: result.flowId,
-      challenges: [result.challengeDefinition as ActionChallenge],
+      challenges: result.challengeDefinitions as ActionChallenge[],
       expiresAt: result.expiresAt
     };
   }
@@ -46,4 +46,3 @@ export function mergePolicySets(
     refs: [...first.refs, ...second.refs]
   };
 }
-
