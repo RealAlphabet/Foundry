@@ -16,6 +16,8 @@ Termine :
 - Auth, OAuth2, Business, Storage, Identity et Notifications sont separes.
 - Notifications vit dans `packages/foundry-notifications`.
 - Business et Storage ne dependent plus de `foundry-auth`.
+- OAuth2 ne depend plus de `foundry-auth`.
+- La crypto transverse vit dans `packages/foundry-crypto`.
 - Les routes metier utilisent le contrat HTTP runtime.
 - Les repositories Auth sont decoupes par responsabilite.
 - Les repositories Business sont decoupes par bounded context.
@@ -23,7 +25,7 @@ Termine :
 - `foundry-data` est le socle data transverse.
 - SQLite est decoupe en store, repository, transaction manager, migration runner et migration context.
 - Les migrations couvrent dry-run non-mutant, lock, checksum mismatch, up/down, raw context et cursor pagination stable.
-- L'outbox globale expose retry/backoff, dead-letter optionnelle, diagnostics enrichis et instrumentation.
+- L'outbox globale expose retry/backoff, dead-letter optionnelle, diagnostics enrichis, instrumentation et repositories `foundry-data`.
 - `foundry-observability` expose noops, logger structure, metrics texte, bridge tracer injectable et helper production.
 - Governance declare ressources, mutations, transitions, privacy, read models, metrics, sources, parametres et pagination.
 - Les tests d'architecture couvrent les frontieres principales.
@@ -40,6 +42,11 @@ Realise dans cette passe :
 - propagation `correlationId`, `traceId` et `metadata` dans events/outbox ;
 - worker outbox observable ;
 - docs Events/Data/Auth/Policy/Governance/Observability mises a jour.
+- `foundry-crypto` cree pour `SecretCipher` et AES-256-GCM ;
+- Storage ne cree plus de SQLite/provider local implicite ;
+- OAuth2 decouple de Auth via un session issuer structurel ;
+- `foundry-events` fournit `foundryOutboxDataEntities`, `createDataOutboxRepository` et `createDataOutboxDeadLetterRepository` ;
+- le runtime expose `outboxPublisher` quand une outbox globale est fournie.
 
 ## Chantiers Futurs Hors Admin/Privacy
 
@@ -49,10 +56,8 @@ Ordre recommande :
 
 1. Ajouter un adapter PostgreSQL prototype pour `foundry-data`.
 2. Ajouter un adapter MongoDB prototype si le besoin produit se confirme.
-3. Ajouter un repository outbox global base sur `foundry-data`.
-4. Ajouter un dead-letter repository persistant standard.
-5. Ajouter des packages vendor optionnels : OpenTelemetry, Prometheus, Sentry.
-6. Garder en backlog la separation HTTP future :
+3. Ajouter des packages vendor optionnels : OpenTelemetry, Prometheus, Sentry.
+4. Garder en backlog la separation HTTP future :
    - `foundry-auth-express`
    - `foundry-oauth2-express`
    - `foundry-business-express`
@@ -90,8 +95,8 @@ Deja couvert :
 
 - `correlationId` et `traceId` optionnels dans les events/outbox ;
 - diagnostics worker plus explicites ;
-- documentation d'un adapter dead-letter persistant standard ;
-- documentation d'un futur outbox repository base sur `foundry-data`.
+- repositories outbox et dead-letter persistants bases sur `foundry-data` ;
+- publisher outbox global expose par le runtime.
 
 ## 4. Data Adapters Futurs
 

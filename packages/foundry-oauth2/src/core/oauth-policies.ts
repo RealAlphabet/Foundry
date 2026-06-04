@@ -1,5 +1,5 @@
-import type { EntityId, User } from "foundry-auth";
 import type { SubjectReference } from "foundry-governance";
+import type { OAuth2EntityId, OAuth2ProvisionedUser } from "./ports.js";
 import type { OAuthProviderKey, OAuthProviderType, OAuthUserInfo } from "./types.js";
 
 export interface OAuth2PolicyBaseInput {
@@ -26,7 +26,7 @@ export interface OAuth2ConnectionPolicy {
 export type OAuth2ConnectionDecisionStrategy = OAuth2ConnectionPolicy;
 
 export interface OAuth2LoginPolicyInput extends OAuth2PolicyBaseInput {
-  connectionId: EntityId;
+  connectionId: OAuth2EntityId;
   subject: SubjectReference;
 }
 
@@ -55,5 +55,5 @@ export type OAuth2ProvisioningStrategy = OAuth2ProvisioningPolicy;
 export interface OAuth2UserProvisionerInput extends OAuth2PolicyBaseInput {}
 
 export interface OAuth2UserProvisioner {
-  createUserFromOAuth2(input: OAuth2UserProvisionerInput): Promise<User>;
+  createUserFromOAuth2(input: OAuth2UserProvisionerInput): Promise<OAuth2ProvisionedUser>;
 }

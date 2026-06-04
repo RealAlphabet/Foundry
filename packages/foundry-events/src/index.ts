@@ -1,3 +1,5 @@
+export * from "./data-outbox.js";
+
 export interface EventActor {
   type: string;
   id: string;
@@ -26,6 +28,8 @@ export interface EventBus {
   emit<TPayload>(type: string, payload: TPayload, options?: EventEmitOptions): Promise<unknown>;
 }
 
+export interface OutboxPublisher extends EventBus {}
+
 export interface OutboxMessage<TPayload = Record<string, unknown>> {
   id: string;
   type: string;
@@ -48,6 +52,21 @@ export interface OutboxRepository<TMessage extends OutboxMessage = OutboxMessage
   listPending(limit?: number): Promise<TMessage[]>;
   markDispatched(id: string, dispatchedAt?: string): Promise<void>;
   countPending?(): Promise<number>;
+}
+
+export function createOutboxPublisher(repository: OutboxRepository): OutboxPublisher {
+  return {
+    emit<TPayload>(type: string, payload: TPayload, options: EventEmitOptions = {}): Promise<unknown> {
+      return repository.append({
+        type,
+        payload: normalizeOutboxPayload(payload),
+        actor: options.actor ?? (options.actorId ? { type: "user", id: options.actorId } : undefined),
+        correlationId: options.correlationId,
+        traceId: options.traceId,
+        metadata: options.metadata
+      });
+    }
+  };
 }
 
 export interface OutboxDeadLetterMessage<TMessage extends OutboxMessage = OutboxMessage> {
@@ -280,6 +299,13 @@ export function createOutboxDispatcher<TMessage extends OutboxMessage>(
 
 function normalizePositiveInteger(value: number | undefined, fallback: number): number {
   return Number.isSafeInteger(value) && value !== undefined && value > 0 ? value : fallback;
+}
+
+function normalizeOutboxPayload(payload: unknown): Record<string, unknown> {
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    return payload as Record<string, unknown>;
+  }
+  return { value: payload };
 }
 
 function normalizeNonNegativeInteger(value: number | undefined, fallback: number): number {

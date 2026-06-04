@@ -1,11 +1,5 @@
-import type {
-  AuthResult,
-  EntityId,
-  SecretCipher,
-  SessionIssuer
-} from "foundry-auth";
+import type { SecretCipher } from "foundry-crypto";
 import type { SubjectReference } from "foundry-governance";
-import { UnauthorizedError } from "foundry-auth";
 import type { OAuthAuthorizationFlowRepository, OAuthConnectionRepository } from "./repositories.js";
 import type {
   OAuthConnection,
@@ -30,6 +24,12 @@ import {
   type StartOAuthAuthorizationInput,
   type StartOAuthAuthorizationResult
 } from "./oauth-authorization-flow-service.js";
+import {
+  OAuth2UnauthorizedError,
+  type OAuth2AuthResult,
+  type OAuth2EntityId,
+  type OAuth2SessionIssuer
+} from "./ports.js";
 
 export type {
   CompleteOAuthFlowInput,
@@ -80,7 +80,7 @@ export class OAuthService {
     authorizationFlows: OAuthAuthorizationFlowRepository,
     private readonly cipher: SecretCipher,
     private readonly events: EventBus,
-    private readonly sessionIssuer?: SessionIssuer,
+    private readonly sessionIssuer?: OAuth2SessionIssuer,
     private readonly policies: OAuthServicePolicies = {},
     private readonly userProvisioner?: OAuth2UserProvisioner,
     options: OAuthServiceOptions = {}
@@ -97,10 +97,10 @@ export class OAuthService {
     return this.flows.startAuthorization(input);
   }
 
-  async completeLinkFlow(input: CompleteOAuthFlowInput & { actorId: EntityId }): Promise<OAuthConnection> {
+  async completeLinkFlow(input: CompleteOAuthFlowInput & { actorId: OAuth2EntityId }): Promise<OAuthConnection> {
     const { flow, codeVerifier } = await this.flows.consumeFlow(input, "link");
     if (flow.actorId !== input.actorId) {
-      throw new UnauthorizedError("OAuth flow actor mismatch");
+      throw new OAuth2UnauthorizedError("OAuth flow actor mismatch");
     }
     return this.complete({
       subject: { type: "user", id: input.actorId },
@@ -112,7 +112,7 @@ export class OAuthService {
     });
   }
 
-  async completeLoginFlow(input: CompleteOAuthFlowInput): Promise<AuthResult> {
+  async completeLoginFlow(input: CompleteOAuthFlowInput): Promise<OAuth2AuthResult> {
     const { flow, codeVerifier } = await this.flows.consumeFlow(input, "login");
     return this.completeLogin({
       providerKey: input.providerKey,
@@ -150,7 +150,7 @@ export class OAuthService {
       metadata: input.metadata
     });
     if (policyDecision?.effect === "deny") {
-      throw new UnauthorizedError(policyDecision.message ?? policyDecision.reason);
+      throw new OAuth2UnauthorizedError(policyDecision.message ?? policyDecision.reason);
     }
 
     const connection = await this.connectionRepository.create({
@@ -180,9 +180,9 @@ export class OAuthService {
     return connection;
   }
 
-  async completeLogin(input: CompleteOAuthLoginInput): Promise<AuthResult> {
+  async completeLogin(input: CompleteOAuthLoginInput): Promise<OAuth2AuthResult> {
     if (!this.sessionIssuer) {
-      throw new Error("OAuth2 login requires a SessionIssuer from foundry-auth");
+      throw new Error("OAuth2 login requires a compatible session issuer");
     }
     const strategy = this.registry.get(input.providerKey);
     const tokens = await strategy.exchangeCodeForTokens({
@@ -207,7 +207,7 @@ export class OAuthService {
     }
 
     if (!connection.loginEnabled) {
-      throw new UnauthorizedError("OAuth account is not enabled for login");
+      throw new OAuth2UnauthorizedError("OAuth account is not enabled for login");
     }
 
     const policyDecision = await this.policies.login?.evaluate({
@@ -220,11 +220,11 @@ export class OAuthService {
       metadata: input.metadata
     });
     if (policyDecision?.effect === "deny") {
-      throw new UnauthorizedError(policyDecision.message ?? policyDecision.reason);
+      throw new OAuth2UnauthorizedError(policyDecision.message ?? policyDecision.reason);
     }
 
     if (connection.subject.type !== "user") {
-      throw new UnauthorizedError("OAuth subject cannot be used for auth login");
+      throw new OAuth2UnauthorizedError("OAuth subject cannot be used for auth login");
     }
 
     return this.sessionIssuer.issue({
@@ -243,7 +243,7 @@ export class OAuthService {
     return this.connections.list(subject);
   }
 
-  async disconnect(subject: SubjectReference, connectionId: EntityId): Promise<void> {
+  async disconnect(subject: SubjectReference, connectionId: OAuth2EntityId): Promise<void> {
     return this.connections.disconnect(subject, connectionId);
   }
 
@@ -253,9 +253,9 @@ export class OAuthService {
     tokens: OAuthTokenSet;
     context?: CompleteOAuthLoginInput["context"];
     metadata?: Record<string, unknown>;
-  }): Promise<AuthResult> {
+  }): Promise<OAuth2AuthResult> {
     if (!this.policies.provisioning) {
-      throw new UnauthorizedError("OAuth account is not linked");
+      throw new OAuth2UnauthorizedError("OAuth account is not linked");
     }
 
     const decision = await this.policies.provisioning.evaluate({
@@ -266,12 +266,12 @@ export class OAuthService {
       metadata: input.metadata
     });
     if (decision.effect === "deny") {
-      throw new UnauthorizedError(decision.message ?? decision.reason);
+      throw new OAuth2UnauthorizedError(decision.message ?? decision.reason);
     }
 
     const loginEnabled = decision.loginEnabled ?? input.strategy.login?.enabledByDefault ?? true;
     if (!loginEnabled) {
-      throw new UnauthorizedError("OAuth account is not enabled for login");
+      throw new OAuth2UnauthorizedError("OAuth account is not enabled for login");
     }
 
     const user = decision.effect === "create_user"
@@ -282,7 +282,7 @@ export class OAuthService {
       : { type: "user" as const, id: user!.id };
 
     if (subject.type !== "user") {
-      throw new UnauthorizedError("OAuth subject cannot be used for auth login");
+      throw new OAuth2UnauthorizedError("OAuth subject cannot be used for auth login");
     }
 
     const connection = await this.connectionRepository.create({

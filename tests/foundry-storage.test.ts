@@ -233,6 +233,50 @@ test("storage module instruments provider operations", async () => {
   }
 });
 
+test("storage module requires explicit repositories or runtime data", async () => {
+  const kernel = createFoundryKernel();
+  const storage = createStorageModule({
+    provider: new FakeStorageProvider(),
+    routes: { enabled: false }
+  });
+
+  await assert.rejects(
+    () => kernel.register(storage),
+    /Foundry Storage requires runtime data, explicit repositories, or explicit sqlite options/
+  );
+  await kernel.dispose();
+});
+
+test("storage module requires an explicit provider or local provider options", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  const kernel = createFoundryKernel({ data: { store: data } });
+  const storage = createStorageModule({ routes: { enabled: false } });
+
+  await assert.rejects(
+    () => kernel.register(storage),
+    /Foundry Storage requires an explicit provider or local provider options/
+  );
+  await kernel.dispose();
+});
+
+test("storage module can use runtime data with an explicit provider", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  const kernel = createFoundryKernel({ data: { store: data } });
+  const storage = createStorageModule({
+    provider: new FakeStorageProvider(),
+    routes: { enabled: false }
+  });
+
+  try {
+    await kernel.register(storage);
+    const bucket = await storage.services!.buckets.create({ key: "runtime-data" });
+    assert.equal(bucket.key, "runtime-data");
+    assert.ok(storage.repositories);
+  } finally {
+    await kernel.dispose();
+  }
+});
+
 test("storage ACL loaders resolve bucket object and upload session resources", async () => {
   const { persistence, services } = setup();
   try {

@@ -11,6 +11,7 @@ import {
 import { FoundryDataRuntime, type DataStore } from "foundry-data";
 import {
   createOutboxDispatcher,
+  createOutboxPublisher,
   type EventBus,
   type OutboxDeadLetterRepository,
   type OutboxDispatcher,
@@ -98,6 +99,7 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
   app.get("/health", (_req, res) => res.json({ ok: true }));
   const lifecycle = new RuntimeLifecycleManager();
   const eventBus = options.events?.bus;
+  const outboxPublisher = options.events?.outbox ? createOutboxPublisher(options.events.outbox) : undefined;
   const outboxDispatcher =
     options.events?.dispatcher ??
     (options.events?.outbox && eventBus
@@ -123,6 +125,7 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
     services: {
       actions,
       ...(eventBus ? { events: eventBus, eventBus } : {}),
+      ...(outboxPublisher ? { outboxPublisher } : {}),
       ...(outboxDispatcher ? { outboxDispatcher } : {})
     },
     repositories: {

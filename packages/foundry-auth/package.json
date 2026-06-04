@@ -9,6 +9,7 @@
     "argon2": "^0.41.1",
     "express": "^4.21.2",
     "foundation-core": "file:../..",
+    "foundry-crypto": "file:../foundry-crypto",
     "foundry-data": "file:../foundry-data",
     "foundry-governance": "file:../foundry-governance",
     "foundry-security": "file:../foundry-security",

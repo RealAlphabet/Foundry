@@ -16,6 +16,16 @@ Il porte les responsabilites suivantes :
 
 Les primitives generiques de securite interactive vivent dans [`foundry-security`](../foundry-security/README.md) : rate limit, captcha, flow concurrency, `SecurityService`, `SecurityFlowManager` et challenges multiples.
 
+## Crypto
+
+Auth utilise `foundry-crypto` pour chiffrer les secrets TOTP.
+
+```ts
+import { AesGcmSecretCipher } from "foundry-crypto";
+```
+
+L'ancien export `AesGcmSecretCipher` cote Auth reste une facade de compatibilite, mais les nouveaux imports generiques doivent venir de `foundry-crypto`.
+
 ## Docs
 
 - [Auth](docs/auth.md)

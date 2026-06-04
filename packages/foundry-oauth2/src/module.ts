@@ -2,8 +2,7 @@ import type {
   FoundryModule,
   FoundryRuntime
 } from "foundation-core";
-import type { SessionIssuer } from "foundry-auth";
-import { AesGcmSecretCipher } from "foundry-auth";
+import { AesGcmSecretCipher } from "foundry-crypto";
 import type { EventBus } from "foundry-events";
 import type { DataStore } from "foundry-data";
 import type { OAuth2ActionOptionsMap, OAuth2ActionPolicyMap } from "./actions.js";
@@ -11,6 +10,7 @@ import { createOAuth2ActionDefinitions, oauth2ActionOptionsFromPolicies } from "
 import {
   OAuthProviderRegistry,
   OAuthService,
+  type OAuth2SessionIssuer,
   type OAuth2ConnectionPolicy,
   type OAuth2LoginPolicy,
   type OAuth2ProvisioningPolicy,
@@ -89,8 +89,8 @@ export function createOAuth2Module(options: OAuth2ModuleOptions): OAuth2Module {
     },
     actions: createOAuth2ActionDefinitions(options.actions ?? oauth2ActionOptionsFromPolicies(options.actionPolicies)),
     register(runtime: FoundryRuntime) {
-      const sessionIssuer = runtime.services.sessionIssuer as SessionIssuer | undefined;
-      const events = runtime.services.events as EventBus | undefined;
+      const sessionIssuer = runtime.services.sessionIssuer as OAuth2SessionIssuer | undefined;
+      const events = (runtime.services.outboxPublisher ?? runtime.services.events) as EventBus | undefined;
       if (!events || !sessionIssuer) {
         throw new Error("Foundry OAuth2 requires sessionIssuer and events services");
       }

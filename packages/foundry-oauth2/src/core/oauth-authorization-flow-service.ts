@@ -1,16 +1,16 @@
-import type { EntityId, SecretCipher } from "foundry-auth";
-import { UnauthorizedError } from "foundry-auth";
+import type { SecretCipher } from "foundry-crypto";
 import type { OAuthAuthorizationFlowRepository } from "./repositories.js";
 import type { OAuthAuthorizationKind } from "./types.js";
 import type { OAuthProviderRegistry, OAuthProviderStrategy } from "./oauth-provider-strategy.js";
 import { assertPositiveSafeInteger, hashSecret, pkceChallenge, randomToken } from "./oauth-flow-utils.js";
+import { OAuth2UnauthorizedError, type OAuth2EntityId } from "./ports.js";
 
 export interface StartOAuthAuthorizationInput {
   providerKey: string;
   kind: OAuthAuthorizationKind;
   redirectUri: string;
   scopes?: string[];
-  actorId?: EntityId;
+  actorId?: OAuth2EntityId;
   subjectKey: string;
 }
 
@@ -25,7 +25,7 @@ export interface CompleteOAuthFlowInput {
   state: string;
   code: string;
   redirectUri: string;
-  actorId?: EntityId;
+  actorId?: OAuth2EntityId;
   context?: {
     ipAddress?: string;
     userAgent?: string;
@@ -106,13 +106,13 @@ export class OAuthAuthorizationFlowService {
     const strategy = this.registry.get(input.providerKey);
     const flow = await this.authorizationFlows.consume(hashSecret(input.state), new Date().toISOString());
     if (!flow) {
-      throw new UnauthorizedError("Invalid OAuth state");
+      throw new OAuth2UnauthorizedError("Invalid OAuth state");
     }
     if (flow.kind !== kind || flow.providerKey !== strategy.providerKey) {
-      throw new UnauthorizedError("OAuth flow mismatch");
+      throw new OAuth2UnauthorizedError("OAuth flow mismatch");
     }
     if (flow.redirectUri !== input.redirectUri) {
-      throw new UnauthorizedError("OAuth redirect URI mismatch");
+      throw new OAuth2UnauthorizedError("OAuth redirect URI mismatch");
     }
     return {
       flow,
@@ -127,7 +127,7 @@ export class OAuthAuthorizationFlowService {
       throw new Error(`OAuth2 redirect URI allowlist is required for provider: ${strategy.providerKey}`);
     }
     if (!allowed.has(redirectUri)) {
-      throw new UnauthorizedError("OAuth redirect URI is not allowed");
+      throw new OAuth2UnauthorizedError("OAuth redirect URI is not allowed");
     }
   }
 

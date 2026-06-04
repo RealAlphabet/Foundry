@@ -30,6 +30,9 @@
       "foundry-security": [
         "packages/foundry-security/src/index.ts"
       ],
+      "foundry-crypto": [
+        "packages/foundry-crypto/src/index.ts"
+      ],
       "foundry-events": [
         "packages/foundry-events/src/index.ts"
       ],

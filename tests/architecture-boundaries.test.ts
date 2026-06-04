@@ -63,6 +63,8 @@ test("cross-cutting packages do not import feature modules", async () => {
     "foundry-policy",
     "foundry-acl",
     "foundry-security",
+    "foundry-crypto",
+    "foundry-events",
     "foundry-observability",
     "foundry-governance"
   ];
@@ -92,7 +94,7 @@ test("cross-cutting packages do not import feature modules", async () => {
 });
 
 test("business and storage do not import foundry-auth", async () => {
-  const packages = ["foundry-business", "foundry-storage"];
+  const packages = ["foundry-business", "foundry-storage", "foundry-oauth2"];
   const violations: string[] = [];
 
   for (const packageName of packages) {
@@ -102,6 +104,35 @@ test("business and storage do not import foundry-auth", async () => {
       for (const imported of importsFrom(source)) {
         if (imported === "foundry-auth") {
           violations.push(`${relative(file)} imports foundry-auth`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
+test("module event payloads do not include obvious secret fields", async () => {
+  const packages = ["foundry-auth", "foundry-oauth2", "foundry-business", "foundry-storage"];
+  const forbiddenPatterns = [
+    /\.emit\([\s\S]{0,500}\baccessToken\b/,
+    /\.emit\([\s\S]{0,500}\brefreshToken\b/,
+    /\.emit\([\s\S]{0,500}\bsecretEncrypted\b/,
+    /\.emit\([\s\S]{0,500}\bbackupCode\b/,
+    /\.emit\([\s\S]{0,500}\bpublicKey\b/,
+    /\.emit\([\s\S]{0,500}\bproviderSession\b/
+  ];
+  const violations: string[] = [];
+
+  for (const packageName of packages) {
+    const files = await listFiles(path.join(root, "packages", packageName, "src"));
+    for (const file of files) {
+      const source = await readFile(file, "utf8");
+      for (const call of eventEmitCalls(source)) {
+        for (const pattern of forbiddenPatterns) {
+          if (pattern.test(call)) {
+            violations.push(`${relative(file)} emits ${pattern.source}`);
+          }
         }
       }
     }
@@ -247,6 +278,31 @@ function importsFrom(source: string): string[] {
   }
 
   return [...imports];
+}
+
+function eventEmitCalls(source: string): string[] {
+  const calls: string[] = [];
+  let index = 0;
+  while (index < source.length) {
+    const start = source.indexOf(".emit(", index);
+    if (start === -1) break;
+    let depth = 0;
+    let end = start;
+    for (; end < source.length; end++) {
+      const character = source[end];
+      if (character === "(") depth++;
+      if (character === ")") {
+        depth--;
+        if (depth === 0) {
+          end++;
+          break;
+        }
+      }
+    }
+    calls.push(source.slice(start, end));
+    index = end;
+  }
+  return calls;
 }
 
 function relative(file: string): string {

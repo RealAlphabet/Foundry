@@ -1,0 +1,8 @@
+{
+  "name": "foundry-crypto",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/packages/foundry-crypto/src/index.js",
+  "types": "dist/packages/foundry-crypto/src/index.d.ts",
+  "private": true
+}

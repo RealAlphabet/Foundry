@@ -14,16 +14,16 @@ import type { StorageRepositories } from "./core/repositories.js";
 import { createStorageServices, type StorageServices } from "./core/services.js";
 import { storageGovernanceResources } from "./governance.js";
 import { storageDataEntities } from "./infrastructure/data/entities.js";
-import { LocalStorageProvider, type LocalStorageProviderOptions } from "./infrastructure/local/index.js";
-import { SQLiteStoragePersistence, type SQLiteStorageOptions } from "./infrastructure/sqlite/index.js";
+import {
+  createDataStorageRepositories,
+  DataStorageTransactionManager
+} from "./infrastructure/data/index.js";
 
 export interface StorageActionOptions extends ModuleActionOptions {}
 
 export interface StorageModuleOptions {
+  provider: StorageProvider;
   repositories?: StorageRepositories;
-  provider?: StorageProvider;
-  local?: Omit<LocalStorageProviderOptions, "routeBasePath">;
-  sqlite?: SQLiteStorageOptions;
   routes?: ModuleRoutesOptions;
   mountPath?: string;
   actions?: Partial<Record<StorageActionName, StorageActionOptions>>;
@@ -55,21 +55,19 @@ export interface StorageModule extends FoundryModule {
   provider?: StorageProvider;
 }
 
-export function createStorageModule(options: StorageModuleOptions = {}): StorageModule {
-  const rawRepositories = options.repositories ?? new SQLiteStoragePersistence(options.sqlite ?? { path: "foundry-storage.sqlite" });
+export function createStorageModule(options: StorageModuleOptions): StorageModule {
   const mountPath = options.routes?.mountPath ?? options.mountPath ?? "/storage";
+  const usesRuntimeData = !options.repositories;
+  const transactionProxy = createDeferredStorageTransactionManager();
   const module: StorageModule = {
     name: "foundry-storage",
     version: "0.1.0",
     dependencies: [
-      { name: "foundation-core", required: true },
-      { name: "foundry-data", required: true }
+      { name: "foundation-core", required: true }
     ],
-    data: {
-      entities: storageDataEntities
-    },
+    data: undefined,
     governance: { resources: storageGovernanceResources },
-    actions: createStorageActionDefinitions(rawRepositories, options.actions ?? {}),
+    actions: createStorageActionDefinitions(transactionProxy, options.actions ?? {}),
     routes: {
       mountPath,
       enabled: options.routes?.enabled !== false
@@ -79,15 +77,18 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
       diagnostics: ["foundry-storage"],
       metrics: ["foundry.repository.query.duration_ms", "foundry.repository.query.errors"]
     },
-    register(runtime: FoundryRuntime) {
-      const provider = instrumentStorageProvider(options.provider ?? new LocalStorageProvider({
-        rootPath: options.local?.rootPath ?? ".foundry-storage",
-        publicBaseUrl: options.local?.publicBaseUrl,
-        maxUploadBytes: options.local?.maxUploadBytes,
-        routeBasePath: `${mountPath}/_local`
-      }), runtime.observability);
+    async register(runtime: FoundryRuntime) {
+      if (usesRuntimeData) {
+        if (!runtime.data) {
+          throw new Error("Foundry Storage requires runtime data, explicit repositories, or explicit sqlite options");
+        }
+        await runtime.data.registerModuleData(module.name, { entities: storageDataEntities });
+      }
+      const rawRepositories = createStorageRepositories(options, runtime);
+      transactionProxy.setDelegate(rawRepositories.transactions);
+      const provider = instrumentStorageProvider(options.provider, runtime.observability);
       const repositories = instrumentRepositoryGroups(rawRepositories, runtime.observability, { namespace: "storage" });
-      const events = runtime.services.events as EventBus | undefined;
+      const events = (runtime.services.outboxPublisher ?? runtime.services.events) as EventBus | undefined;
       const services = createStorageServices(repositories, { provider, events });
 
       module.services = services;
@@ -127,6 +128,23 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
   return module;
 }
 
+function createStorageRepositories(options: StorageModuleOptions, runtime: FoundryRuntime): StorageRepositories {
+  if (options.repositories) {
+    return options.repositories;
+  }
+  const store = runtime.data?.store;
+  if (!store) {
+    throw new Error("Foundry Storage requires runtime data or explicit repositories");
+  }
+  let repositories: StorageRepositories;
+  repositories = {
+    ...createDataStorageRepositories(store),
+    transactions: undefined as unknown as StorageRepositories["transactions"]
+  };
+  repositories.transactions = new DataStorageTransactionManager(store, () => repositories);
+  return repositories;
+}
+
 function requireHttpAuthGuard(runtime: FoundryRuntime) {
   if (!runtime.http.authGuard) {
     throw new Error("Foundry Storage routes require runtime.http.authGuard");
@@ -142,7 +160,7 @@ function requireHttpSubjectResolver(runtime: FoundryRuntime) {
 }
 
 function createStorageActionDefinitions(
-  repositories: StorageRepositories,
+  transactions: StorageRepositories["transactions"],
   overrides: Partial<Record<StorageActionName, StorageActionOptions>>
 ): ActionDefinition[] {
   return [
@@ -150,7 +168,7 @@ function createStorageActionDefinitions(
       ...applyModuleActionOptions({
         name,
         transaction: "required" as const,
-        transactionManager: repositories.transactions
+        transactionManager: transactions
       }, overrides[name])
     })),
     ...STORAGE_READ_ACTIONS.map((name) => ({
@@ -162,7 +180,24 @@ function createStorageActionDefinitions(
   ];
 }
 
-function hasLocalRouter(provider: StorageProvider): provider is StorageProvider & { createRouter(): ReturnType<LocalStorageProvider["createRouter"]> } {
+function createDeferredStorageTransactionManager(): StorageRepositories["transactions"] & {
+  setDelegate(delegate: StorageRepositories["transactions"]): void;
+} {
+  let delegate: StorageRepositories["transactions"] | undefined;
+  return {
+    setDelegate(next) {
+      delegate = next;
+    },
+    run(work) {
+      if (!delegate) {
+        throw new Error("Foundry Storage transaction manager is not initialized");
+      }
+      return delegate.run(work);
+    }
+  };
+}
+
+function hasLocalRouter(provider: StorageProvider): provider is StorageProvider & { createRouter(): unknown } {
   return "createRouter" in provider && typeof (provider as { createRouter?: unknown }).createRouter === "function";
 }
 

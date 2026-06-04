@@ -18,11 +18,6 @@ export interface TokenService {
   hash(token: string): Promise<string>;
 }
 
-export interface SecretCipher {
-  encrypt(plainText: string): Promise<string>;
-  decrypt(cipherText: string): Promise<string>;
-}
-
 export interface TotpProvider {
   createSecret(label: string): Promise<{ secret: string; otpauthUrl: string }>;
   verify(secret: string, code: string): Promise<boolean>;

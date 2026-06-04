@@ -1,12 +1,17 @@
-import { createOutboxDispatcher, type EventBus, type OutboxDispatcher } from "foundry-events";
+import {
+  createOutboxDispatcher,
+  type EventBus,
+  type OutboxDispatcher,
+  type OutboxRepository
+} from "foundry-events";
 import type { BusinessId, BusinessOutboxEvent, SubjectReference } from "./types.js";
 import type { BusinessRepositories } from "./repositories.js";
 
 export class BusinessEventPublisher {
-  constructor(private readonly repos: BusinessRepositories) {}
+  constructor(private readonly outbox: OutboxRepository<BusinessOutboxEvent>) {}
 
   async emit<TPayload extends Record<string, unknown>>(type: string, payload: TPayload, actor?: SubjectReference): Promise<void> {
-    await this.repos.outbox.append({ type, payload, actor });
+    await this.outbox.append({ type, payload, actor });
   }
 }
 

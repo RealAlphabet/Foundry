@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createDataOutboxDeadLetterRepository,
+  createDataOutboxRepository,
   createOutboxDispatcher,
+  createOutboxPublisher,
+  foundryOutboxDataEntities,
   MemoryOutboxDeadLetterRepository,
   type EventBus,
   type OutboxMessage,
   type OutboxRepository
 } from "foundry-events";
+import { SQLiteDataStore } from "foundry-data";
 
 test("outbox dispatcher publishes pending messages and marks them dispatched", async () => {
   const published: Array<{
@@ -230,4 +235,60 @@ test("outbox dispatcher supports exponential backoff with max delay and observab
   assert.ok(metrics.some((point) => point.name === "foundry.outbox.dispatch.duration_ms"));
   assert.equal(spans.length >= 1, true);
   assert.equal(spans.every((span) => span.ended === 1), true);
+});
+
+test("data-backed outbox repository appends lists marks and counts messages", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  try {
+    await data.migrate({ entities: foundryOutboxDataEntities });
+    const outbox = createDataOutboxRepository(data);
+    const message = await outbox.append({
+      type: "auth.event",
+      payload: { userId: "user-1" },
+      actor: { type: "user", id: "user-1" },
+      correlationId: "corr-1",
+      traceId: "trace-1",
+      metadata: { requestId: "req-1" }
+    });
+
+    assert.equal(await outbox.countPending?.(), 1);
+    assert.deepEqual(await outbox.listPending(), [message]);
+
+    await outbox.markDispatched(message.id, "2026-06-04T10:00:00.000Z");
+    assert.equal(await outbox.countPending?.(), 0);
+    assert.deepEqual(await outbox.listPending(), []);
+  } finally {
+    await data.close?.();
+  }
+});
+
+test("data-backed outbox dispatcher and dead-letter repository work together", async () => {
+  const data = new SQLiteDataStore({ path: ":memory:" });
+  try {
+    await data.migrate({ entities: foundryOutboxDataEntities });
+    const outbox = createDataOutboxRepository(data);
+    const deadLetter = createDataOutboxDeadLetterRepository(data);
+    await createOutboxPublisher(outbox).emit("storage.event", { objectId: "object-1" }, { actorId: "user-1" });
+    const dispatcher = createOutboxDispatcher(outbox, {
+      async emit() {
+        throw new Error("event_bus_down");
+      }
+    }, {
+      retry: { maxAttempts: 1 },
+      deadLetter,
+      now: () => new Date("2026-06-04T10:00:00.000Z")
+    });
+
+    assert.deepEqual(await dispatcher.dispatchPendingDetailed?.(), {
+      scanned: 1,
+      dispatched: 0,
+      failed: 1,
+      skippedByBackoff: 0,
+      deadLettered: 1
+    });
+    assert.equal(await deadLetter.count?.(), 1);
+    assert.equal(await outbox.countPending?.(), 0);
+  } finally {
+    await data.close?.();
+  }
 });

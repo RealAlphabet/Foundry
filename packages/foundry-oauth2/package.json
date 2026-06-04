@@ -8,7 +8,7 @@
   "dependencies": {
     "express": "^4.21.2",
     "foundation-core": "file:../..",
-    "foundry-auth": "file:../foundry-auth",
+    "foundry-crypto": "file:../foundry-crypto",
     "foundry-data": "file:../foundry-data",
     "foundry-events": "file:../foundry-events",
     "foundry-governance": "file:../foundry-governance",

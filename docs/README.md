@@ -27,6 +27,7 @@ Cet index est la porte d'entree. Les details vivent dans le package responsable.
 - [Foundry Auth](../packages/foundry-auth/README.md)
 - [Foundry OAuth2](../packages/foundry-oauth2/README.md)
 - [Foundry Data](../packages/foundry-data/README.md)
+- [Foundry Crypto](../packages/foundry-crypto/README.md)
 - [Foundry Security](../packages/foundry-security/README.md)
 - [Foundry Policy](../packages/foundry-policy/README.md)
 - [Foundry ACL](../packages/foundry-acl/README.md)

@@ -1,8 +1,9 @@
+import type { SecretCipher } from "foundry-crypto";
 import type { BackupCodeRepository, PasskeyRepository, TotpSecretRepository } from "./repositories.js";
 import type { EntityId } from "./types.js";
 import { UnauthorizedError } from "./errors.js";
 import type { EventBus } from "./event-bus.js";
-import type { SecretCipher, TotpProvider } from "./ports.js";
+import type { TotpProvider } from "./ports.js";
 
 export class TotpService {
   constructor(

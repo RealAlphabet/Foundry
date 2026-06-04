@@ -49,8 +49,8 @@ import {
   SimplePasswordPolicy,
   TotpChallengeVerifier
 } from "./security/index.js";
+import { AesGcmSecretCipher } from "foundry-crypto";
 import {
-  AesGcmSecretCipher,
   Argon2PasswordHasher,
   NodeTokenService,
   OtplibTotpProvider
@@ -250,7 +250,9 @@ function createAuthServices(
   repositories: AuthModuleRepositories,
   runtime: FoundryRuntime
 ): AuthModuleServices {
-  const eventBus = new PersistentEventBus(repositories.events);
+  const eventBus =
+    (runtime.services.outboxPublisher as EventBus | undefined) ??
+    new PersistentEventBus(repositories.events);
   const cipher = new AesGcmSecretCipher(options.encryptionKey);
   const clock = new SystemClock();
   const tokenService = new NodeTokenService();

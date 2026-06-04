@@ -1,11 +1,11 @@
-import type { EntityId, ISODateString } from "foundry-auth";
 import type { SubjectReference } from "foundry-governance";
+import type { OAuth2EntityId, OAuth2ISODateString } from "./ports.js";
 
 export type OAuthProviderType = "google" | "discord" | (string & {});
 export type OAuthProviderKey = string & {};
 
 export interface OAuthConnection {
-  id: EntityId;
+  id: OAuth2EntityId;
   subject: SubjectReference;
   providerKey: OAuthProviderKey;
   providerType: OAuthProviderType;
@@ -14,24 +14,24 @@ export interface OAuthConnection {
   refreshTokenEncrypted?: string;
   loginEnabled: boolean;
   scopes: string[];
-  createdAt: ISODateString;
+  createdAt: OAuth2ISODateString;
 }
 
 export type OAuthAuthorizationKind = "link" | "login";
 
 export interface OAuthAuthorizationFlow {
-  id: EntityId;
+  id: OAuth2EntityId;
   stateHash: string;
   providerKey: OAuthProviderKey;
   kind: OAuthAuthorizationKind;
-  actorId?: EntityId;
+  actorId?: OAuth2EntityId;
   subjectKey: string;
   redirectUri: string;
   scopes: string[];
   codeVerifierEncrypted: string;
-  createdAt: ISODateString;
-  expiresAt: ISODateString;
-  consumedAt?: ISODateString;
+  createdAt: OAuth2ISODateString;
+  expiresAt: OAuth2ISODateString;
+  consumedAt?: OAuth2ISODateString;
 }
 
 export interface OAuthUserInfo {

@@ -1,5 +1,5 @@
-import type { EntityId } from "foundry-auth";
 import type { SubjectReference } from "foundry-governance";
+import type { OAuth2EntityId } from "./ports.js";
 import type {
   OAuthAuthorizationFlow,
   OAuthAuthorizationKind,
@@ -21,12 +21,12 @@ export interface NewOAuthConnection {
 
 export interface OAuthConnectionRepository {
   create(input: NewOAuthConnection): Promise<OAuthConnection>;
-  findById(id: EntityId): Promise<OAuthConnection | null>;
+  findById(id: OAuth2EntityId): Promise<OAuthConnection | null>;
   findByProviderUser(providerKey: OAuthProviderKey, providerUserId: string): Promise<OAuthConnection | null>;
   listBySubject(subject: SubjectReference): Promise<OAuthConnection[]>;
-  updateTokens(id: EntityId, input: OAuthConnectionTokenUpdate): Promise<OAuthConnection>;
-  setLoginEnabled(id: EntityId, enabled: boolean): Promise<OAuthConnection>;
-  delete(id: EntityId): Promise<void>;
+  updateTokens(id: OAuth2EntityId, input: OAuthConnectionTokenUpdate): Promise<OAuthConnection>;
+  setLoginEnabled(id: OAuth2EntityId, enabled: boolean): Promise<OAuthConnection>;
+  delete(id: OAuth2EntityId): Promise<void>;
 }
 
 export interface OAuthConnectionTokenUpdate {
@@ -39,7 +39,7 @@ export interface NewOAuthAuthorizationFlow {
   stateHash: string;
   providerKey: OAuthProviderKey;
   kind: OAuthAuthorizationKind;
-  actorId?: EntityId;
+  actorId?: OAuth2EntityId;
   subjectKey: string;
   redirectUri: string;
   scopes: string[];

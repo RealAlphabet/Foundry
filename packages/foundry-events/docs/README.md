@@ -44,6 +44,40 @@ Les messages outbox peuvent porter :
 
 Le dispatcher propage ces champs vers `EventBus.emit`.
 
+## Outbox data-backed
+
+`foundry-events` fournit une implementation basee sur `foundry-data` :
+
+```ts
+import {
+  foundryOutboxDataEntities,
+  createDataOutboxRepository,
+  createDataOutboxDeadLetterRepository
+} from "foundry-events";
+
+await data.migrate({ entities: foundryOutboxDataEntities });
+
+const outbox = createDataOutboxRepository(data);
+const deadLetter = createDataOutboxDeadLetterRepository(data);
+```
+
+Ces repositories implementent `OutboxRepository` et `OutboxDeadLetterRepository`.
+
+Le kernel peut recevoir explicitement cette outbox :
+
+```ts
+createFoundryKernel({
+  events: {
+    bus,
+    outbox,
+    deadLetter
+  }
+});
+```
+
+Quand `events.outbox` est fourni, le runtime expose aussi `runtime.services.outboxPublisher`.
+Les modules peuvent ecrire leurs mutations importantes dans cette outbox globale.
+
 ## Retry et dead-letter
 
 `createOutboxDispatcher` supporte :
@@ -110,17 +144,17 @@ Event {
 }
 ```
 
-## Business
+## Modules
 
-Business garde son outbox propre pour le moment.
+Business garde son outbox propre seulement si aucune outbox globale n'est fournie.
 
-Le service `BusinessOutboxService` utilise le dispatcher generique de `foundry-events`, mais les tables Business ne sont pas fusionnees avec les events Core.
+Auth, OAuth2 et Storage utilisent `runtime.services.outboxPublisher` quand il est disponible, sinon ils retombent sur leur EventBus historique.
 
 Cette separation permet :
 
 - d'ecrire donnees metier + outbox dans la meme transaction Business ;
-- de migrer plus tard vers une outbox globale ;
-- de laisser Storage, Auth et OAuth2 adopter le meme contrat progressivement.
+- d'utiliser une outbox globale pour les modules qui partagent `foundry-data` ;
+- de garder le dispatcher generique comme point commun.
 
 ## Regle
 
@@ -128,4 +162,4 @@ Un module ne doit pas inventer un bus d'evenements incompatible.
 
 Il peut avoir son propre stockage outbox tant que ce stockage implemente `OutboxRepository` et peut etre dispatch via `OutboxDispatcher`.
 
-Un futur repository outbox base sur `foundry-data` pourra etre ajoute sans changer ce contrat.
+Les events ne doivent jamais transporter de secrets : tokens OAuth2, backup codes, TOTP secrets, payloads passkey ou provider sessions.

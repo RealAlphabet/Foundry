@@ -1,4 +1,5 @@
 import type { EventBus } from "foundry-events";
+import type { OutboxRepository } from "foundry-events";
 import type { FoundryObservability } from "foundry-observability";
 import { defaultAmountPolicy } from "./amounts.js";
 import {
@@ -98,6 +99,7 @@ export interface CreateBusinessServicesOptions {
   priceResolver?: PriceResolver;
   registerStandardPolicies?: boolean;
   observability?: FoundryObservability;
+  outbox?: OutboxRepository;
 }
 
 export function createBusinessServices(repos: BusinessRepositories, events: EventBus, options: CreateBusinessServicesOptions = {}): BusinessServices {
@@ -111,7 +113,7 @@ export function createBusinessServices(repos: BusinessRepositories, events: Even
       if (!policies.has(policy.name)) policies.register(policy);
     }
   }
-  const eventPublisher = new BusinessEventPublisher(repos);
+  const eventPublisher = new BusinessEventPublisher(options.outbox ?? repos.outbox);
   const ledger = new LedgerService(repos, eventPublisher, amountPolicy, observability);
   const inventory = new InventoryService(repos, eventPublisher);
   const entitlements = new EntitlementService(repos, eventPublisher);

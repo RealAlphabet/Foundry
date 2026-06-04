@@ -1,5 +1,6 @@
 import type { ActionTransactionManager, FoundryModule, FoundryRuntime, ModuleRoutesOptions } from "foundation-core";
 import type { EventBus } from "foundry-events";
+import type { OutboxRepository } from "foundry-events";
 import { instrumentRepositoryGroups } from "foundry-observability";
 import type { BusinessActionOptionsMap, BusinessActionPolicyMap } from "./core/actions.js";
 import type { AmountPolicy } from "./core/types.js";
@@ -70,7 +71,8 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
         amountPolicy: options.amountPolicy,
         walletResolver: options.walletResolver,
         priceResolver: options.priceResolver,
-        observability: runtime.observability
+        observability: runtime.observability,
+        outbox: runtime.repositories.outbox as OutboxRepository | undefined
       });
       module.repositories = repositories;
       module.services = services;

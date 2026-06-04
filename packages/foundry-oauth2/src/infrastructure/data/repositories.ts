@@ -1,9 +1,9 @@
 import type { DataStore, EntityRecord } from "foundry-data";
 import { ConflictError } from "foundation-core";
-import type { EntityId } from "foundry-auth";
 import type { SubjectReference } from "foundry-governance";
 import type {
   NewOAuthConnection,
+  OAuth2EntityId,
   OAuthAuthorizationFlow,
   OAuthAuthorizationFlowRepository,
   OAuthConnection,
@@ -63,7 +63,7 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
     return mapConnectionRecord(record);
   }
 
-  async findById(id: EntityId): Promise<OAuthConnection | null> {
+  async findById(id: OAuth2EntityId): Promise<OAuthConnection | null> {
     const record = await this.data.repo(oauth2ConnectionEntity).findById(id);
     return record && !record.disabledAt ? mapConnectionRecord(record) : null;
   }
@@ -84,7 +84,7 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
     return rows.map(mapConnectionRecord);
   }
 
-  async updateTokens(id: EntityId, input: OAuthConnectionTokenUpdate): Promise<OAuthConnection> {
+  async updateTokens(id: OAuth2EntityId, input: OAuthConnectionTokenUpdate): Promise<OAuthConnection> {
     const record = await this.data.repo(oauth2ConnectionEntity).update(id, {
       accessTokenEncrypted: input.accessTokenEncrypted,
       refreshTokenEncrypted: input.refreshTokenEncrypted ?? null,
@@ -94,7 +94,7 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
     return mapConnectionRecord(record);
   }
 
-  async setLoginEnabled(id: EntityId, enabled: boolean): Promise<OAuthConnection> {
+  async setLoginEnabled(id: OAuth2EntityId, enabled: boolean): Promise<OAuthConnection> {
     const record = await this.data.repo(oauth2ConnectionEntity).update(id, {
       loginEnabled: enabled,
       updatedAt: now()
@@ -102,7 +102,7 @@ export class DataOAuthConnectionRepository implements OAuthConnectionRepository 
     return mapConnectionRecord(record);
   }
 
-  async delete(id: EntityId): Promise<void> {
+  async delete(id: OAuth2EntityId): Promise<void> {
     const record = await this.data.repo(oauth2ConnectionEntity).findById(id);
     if (record) {
       await this.data.repo(oauth2ConnectionEntity).update(id, { disabledAt: now() });
