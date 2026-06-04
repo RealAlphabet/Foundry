@@ -1,14 +1,12 @@
 import type {
-  ActionAclMode,
-  ActionCheck,
   ActionTransactionManager,
   ActionDefinition,
-  ActionHooks,
   EventRepository,
   FoundryModule,
-  FoundryRuntime
+  FoundryRuntime,
+  ModuleActionOptions
 } from "foundation-core";
-import type { PolicySet } from "foundry-policy";
+import { applyModuleActionOptions } from "foundation-core";
 import type {
   AuthFlowManager,
   CaptchaProvider,
@@ -148,12 +146,7 @@ export const authActionNames = {
 
 export type AuthActionName = (typeof authActionNames)[keyof typeof authActionNames];
 
-export interface AuthActionOptions {
-  policies?: PolicySet;
-  acl?: ActionAclMode;
-  checks?: ActionCheck[];
-  hooks?: ActionHooks;
-}
+export interface AuthActionOptions extends ModuleActionOptions {}
 
 const AUTH_ACTION_DEFAULTS: Record<AuthActionName, Pick<ActionDefinition, "consumeFlowOnSuccess" | "security">> = {
   [authActionNames.register]: { consumeFlowOnSuccess: true },
@@ -170,14 +163,10 @@ const AUTH_ACTION_DEFAULTS: Record<AuthActionName, Pick<ActionDefinition, "consu
 function createAuthActionDefinitions(options: Partial<Record<AuthActionName, AuthActionOptions>> = {}): ActionDefinition[] {
   return Object.entries(AUTH_ACTION_DEFAULTS).map(([name, defaults]) => {
     const overrides = options[name as AuthActionName];
-    return {
+    return applyModuleActionOptions({
       name,
-      ...defaults,
-      policies: overrides?.policies,
-      acl: overrides?.acl,
-      checks: overrides?.checks,
-      hooks: overrides?.hooks
-    };
+      ...defaults
+    }, overrides);
   });
 }
 

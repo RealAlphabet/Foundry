@@ -54,3 +54,50 @@ Les modules portent leur domaine :
 - Les decisions produit extensibles passent par policies, ACL, checks ou hooks, pas par du code hardcode dans Core.
 - Les dossiers `core/` des packages ne dependent jamais d'Express ; les routes vivent dans `api/` et sont montees optionnellement par `module.ts`.
 - Les packages HTTP separes (`foundry-*-express`) sont un chantier futur si les routes deviennent trop lourdes ou si un autre framework HTTP devient prioritaire.
+
+## Format Canonique D'Un Module
+
+Un module Foundry suit autant que possible la meme structure :
+
+```txt
+src/
+  core/              primitives, services, ports, types domaine
+  api/               routes HTTP optionnelles
+  infrastructure/    repositories, providers et adapters
+  policies/          policies standards implementees
+  acl/               loaders et rules standards
+  governance.ts      descriptors Admin/Privacy futurs
+  entities.ts        declarations data si le module en possede
+  actions.ts         noms/options d'actions
+  module.ts          composition runtime
+  index.ts           exports publics
+```
+
+`module.ts` est la couche d'assemblage. Il peut importer `api`, `core`, `infrastructure`, `governance` et declarer :
+
+```ts
+{
+  name,
+  version,
+  dependencies,
+  data,
+  governance,
+  actions,
+  routes,
+  observability,
+  register(runtime)
+}
+```
+
+Les options d'action module utilisent le contrat commun `ModuleActionOptions` :
+
+```ts
+{
+  policies,
+  acl,
+  checks,
+  challengeMode,
+  hooks,
+  security
+}
+```

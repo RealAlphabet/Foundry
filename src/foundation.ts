@@ -187,6 +187,7 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
   }
   const providedDependencies = ["foundation-core", "foundry-policy", "foundry-acl"];
   if (dataRuntime) providedDependencies.push("foundry-data");
+  if (eventBus) providedDependencies.push("foundry-events");
   const modules = new FoundryModuleRegistry({
     runtime,
     policies: isRegisterablePolicyRegistry(policyEngine) ? policyEngine : undefined,

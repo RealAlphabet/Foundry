@@ -1,4 +1,5 @@
-import type { ActionAclMode, ActionCheck, ActionDefinition, ActionHooks } from "foundation-core";
+import type { ActionDefinition, ModuleActionOptions } from "foundation-core";
+import { applyModuleActionOptions } from "foundation-core";
 import type { PolicySet } from "foundry-policy";
 
 export const businessActionNames = {
@@ -15,12 +16,7 @@ export const businessActionNames = {
 
 export type BusinessActionName = (typeof businessActionNames)[keyof typeof businessActionNames];
 
-export interface BusinessActionOptions {
-  policies?: PolicySet;
-  acl?: ActionAclMode;
-  checks?: ActionCheck[];
-  hooks?: ActionHooks;
-}
+export interface BusinessActionOptions extends ModuleActionOptions {}
 
 export type BusinessActionOptionsMap = Partial<Record<BusinessActionName, BusinessActionOptions>>;
 export type BusinessActionPolicyMap = Partial<Record<BusinessActionName, PolicySet>>;
@@ -45,12 +41,8 @@ export function businessActionOptionsFromPolicies(policies: BusinessActionPolicy
 
 function defineBusinessAction(name: BusinessActionName, options: BusinessActionOptionsMap): ActionDefinition {
   const overrides = options[name];
-  return {
+  return applyModuleActionOptions({
     name,
-    transaction: "required",
-    policies: overrides?.policies,
-    acl: overrides?.acl,
-    checks: overrides?.checks,
-    hooks: overrides?.hooks
-  };
+    transaction: "required"
+  }, overrides);
 }

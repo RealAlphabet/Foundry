@@ -72,6 +72,8 @@ export interface FoundryModuleRoutesDefinition {
   enabled?: boolean;
 }
 
+export interface ModuleRoutesOptions extends FoundryModuleRoutesDefinition {}
+
 export interface FoundryModuleObservabilityDefinition {
   healthChecks?: readonly (string | HealthCheck)[];
   diagnostics?: readonly (string | DiagnosticsProvider)[];

@@ -1,5 +1,6 @@
 import type { DataStore } from "foundry-data";
 import type {
+  BusinessRepositories,
   BusinessOutboxRepository,
   BusinessReadModelRepository,
   CouponRepository,
@@ -15,6 +16,7 @@ import type {
   PurchaseRepository,
   QuoteRepository,
   SubscriptionRepository,
+  BusinessTransactionManager,
   WalletRepository
 } from "../../core/repositories.js";
 import {
@@ -140,6 +142,41 @@ export function createDataBusinessReadModelRepositories(data: DataStore): DataBu
   return {
     readModels: new DataBusinessReadModelRepository(data)
   };
+}
+
+export function createDataBusinessRepositories(data: DataStore): BusinessRepositories {
+  const createForStore = (store: DataStore): Omit<BusinessRepositories, "transactions"> => ({
+    ...createDataBusinessCatalogRepositories(store),
+    ...createDataBusinessLedgerRepositories(store),
+    ...createDataBusinessPossessionRepositories(store),
+    ...createDataBusinessCommerceFlowRepositories(store),
+    ...createDataBusinessSubscriptionRepositories(store),
+    ...createDataBusinessPromotionRepositories(store),
+    ...createDataBusinessReliabilityRepositories(store),
+    ...createDataBusinessReadModelRepositories(store)
+  });
+
+  return {
+    transactions: new DataBusinessTransactionManager(data, createForStore),
+    ...createForStore(data)
+  };
+}
+
+class DataBusinessTransactionManager implements BusinessTransactionManager {
+  constructor(
+    private readonly data: DataStore,
+    private readonly createForStore: (store: DataStore) => Omit<BusinessRepositories, "transactions">
+  ) {}
+
+  run<T>(work: (repos: BusinessRepositories) => Promise<T> | T): Promise<T> {
+    return this.data.transaction.run((store) => {
+      const repositories: BusinessRepositories = {
+        transactions: new DataBusinessTransactionManager(store, this.createForStore),
+        ...this.createForStore(store)
+      };
+      return work(repositories);
+    });
+  }
 }
 
 export * from "./repositories/catalog.js";

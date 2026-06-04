@@ -1,4 +1,5 @@
-import type { ActionAclMode, ActionCheck, ActionDefinition, ActionHooks } from "foundation-core";
+import type { ActionDefinition, ModuleActionOptions } from "foundation-core";
+import { applyModuleActionOptions } from "foundation-core";
 import type { PolicySet } from "foundry-policy";
 
 export const oauth2ActionNames = {
@@ -13,12 +14,7 @@ export const oauth2ActionNames = {
 
 export type OAuth2ActionName = (typeof oauth2ActionNames)[keyof typeof oauth2ActionNames];
 
-export interface OAuth2ActionOptions {
-  policies?: PolicySet;
-  acl?: ActionAclMode;
-  checks?: ActionCheck[];
-  hooks?: ActionHooks;
-}
+export interface OAuth2ActionOptions extends ModuleActionOptions {}
 
 export type OAuth2ActionOptionsMap = Partial<Record<OAuth2ActionName, OAuth2ActionOptions>>;
 export type OAuth2ActionPolicyMap = Partial<Record<OAuth2ActionName, PolicySet>>;
@@ -41,12 +37,8 @@ export function oauth2ActionOptionsFromPolicies(policies: OAuth2ActionPolicyMap 
 
 function defineOAuth2Action(name: OAuth2ActionName, options: OAuth2ActionOptionsMap): ActionDefinition {
   const overrides = options[name];
-  return {
+  return applyModuleActionOptions({
     name,
-    transaction: name === oauth2ActionNames.connectionStartLink || name === oauth2ActionNames.loginStart ? "none" : "optional",
-    policies: overrides?.policies,
-    acl: overrides?.acl,
-    checks: overrides?.checks,
-    hooks: overrides?.hooks
-  };
+    transaction: name === oauth2ActionNames.connectionStartLink || name === oauth2ActionNames.loginStart ? "none" : "optional"
+  }, overrides);
 }

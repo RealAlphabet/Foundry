@@ -1,14 +1,13 @@
 import type {
   ActionDefinition,
-  ActionAclMode,
-  ActionCheck,
-  ActionHooks,
   FoundryModule,
-  FoundryRuntime
+  FoundryRuntime,
+  ModuleActionOptions,
+  ModuleRoutesOptions
 } from "foundation-core";
+import { applyModuleActionOptions } from "foundation-core";
 import type { EventBus } from "foundry-events";
-import type { FoundryObservability } from "foundry-observability";
-import type { PolicySet } from "foundry-policy";
+import { instrumentMethods, instrumentRepositoryGroups, type FoundryObservability } from "foundry-observability";
 import { createStorageRoutes } from "./api/storage-routes.js";
 import type { StorageProvider } from "./core/provider.js";
 import type { StorageRepositories } from "./core/repositories.js";
@@ -18,22 +17,15 @@ import { storageDataEntities } from "./infrastructure/data/entities.js";
 import { LocalStorageProvider, type LocalStorageProviderOptions } from "./infrastructure/local/index.js";
 import { SQLiteStoragePersistence, type SQLiteStorageOptions } from "./infrastructure/sqlite/index.js";
 
-export interface StorageActionOptions {
-  policies?: PolicySet;
-  acl?: ActionAclMode;
-  checks?: ActionCheck[];
-  hooks?: ActionHooks;
-}
+export interface StorageActionOptions extends ModuleActionOptions {}
 
 export interface StorageModuleOptions {
-  mountPath?: string;
   repositories?: StorageRepositories;
   provider?: StorageProvider;
   local?: Omit<LocalStorageProviderOptions, "routeBasePath">;
   sqlite?: SQLiteStorageOptions;
-  routes?: {
-    enabled?: boolean;
-  };
+  routes?: ModuleRoutesOptions;
+  mountPath?: string;
   actions?: Partial<Record<StorageActionName, StorageActionOptions>>;
 }
 
@@ -65,6 +57,7 @@ export interface StorageModule extends FoundryModule {
 
 export function createStorageModule(options: StorageModuleOptions = {}): StorageModule {
   const rawRepositories = options.repositories ?? new SQLiteStoragePersistence(options.sqlite ?? { path: "foundry-storage.sqlite" });
+  const mountPath = options.routes?.mountPath ?? options.mountPath ?? "/storage";
   const module: StorageModule = {
     name: "foundry-storage",
     version: "0.1.0",
@@ -78,7 +71,7 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
     governance: { resources: storageGovernanceResources },
     actions: createStorageActionDefinitions(rawRepositories, options.actions ?? {}),
     routes: {
-      mountPath: options.mountPath ?? "/storage",
+      mountPath,
       enabled: options.routes?.enabled !== false
     },
     observability: {
@@ -87,14 +80,13 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
       metrics: ["foundry.repository.query.duration_ms", "foundry.repository.query.errors"]
     },
     register(runtime: FoundryRuntime) {
-      const mountPath = options.mountPath ?? "/storage";
-      const provider = instrumentProvider(options.provider ?? new LocalStorageProvider({
+      const provider = instrumentStorageProvider(options.provider ?? new LocalStorageProvider({
         rootPath: options.local?.rootPath ?? ".foundry-storage",
         publicBaseUrl: options.local?.publicBaseUrl,
         maxUploadBytes: options.local?.maxUploadBytes,
         routeBasePath: `${mountPath}/_local`
       }), runtime.observability);
-      const repositories = instrumentRepositories(rawRepositories, runtime.observability);
+      const repositories = instrumentRepositoryGroups(rawRepositories, runtime.observability, { namespace: "storage" });
       const events = runtime.services.events as EventBus | undefined;
       const services = createStorageServices(repositories, { provider, events });
 
@@ -155,21 +147,17 @@ function createStorageActionDefinitions(
 ): ActionDefinition[] {
   return [
     ...STORAGE_TRANSACTIONAL_ACTIONS.map((name) => ({
-      name,
-      transaction: "required" as const,
-      transactionManager: repositories.transactions,
-      policies: overrides[name]?.policies,
-      acl: overrides[name]?.acl,
-      checks: overrides[name]?.checks,
-      hooks: overrides[name]?.hooks
+      ...applyModuleActionOptions({
+        name,
+        transaction: "required" as const,
+        transactionManager: repositories.transactions
+      }, overrides[name])
     })),
     ...STORAGE_READ_ACTIONS.map((name) => ({
-      name,
-      transaction: "none" as const,
-      policies: overrides[name]?.policies,
-      acl: overrides[name]?.acl,
-      checks: overrides[name]?.checks,
-      hooks: overrides[name]?.hooks
+      ...applyModuleActionOptions({
+        name,
+        transaction: "none" as const
+      }, overrides[name])
     }))
   ];
 }
@@ -178,85 +166,26 @@ function hasLocalRouter(provider: StorageProvider): provider is StorageProvider 
   return "createRouter" in provider && typeof (provider as { createRouter?: unknown }).createRouter === "function";
 }
 
-function instrumentRepositories<T extends StorageRepositories>(repositories: T, observability: FoundryObservability): T {
-  const instrumented: Record<string, unknown> = {};
-  for (const [groupName, group] of Object.entries(repositories)) {
-    if (!group || typeof group !== "object") {
-      instrumented[groupName] = group;
-      continue;
-    }
-
-    instrumented[groupName] = new Proxy(group, {
-      get(target, property, receiver) {
-        const value = Reflect.get(target, property, receiver);
-        if (typeof value !== "function" || typeof property !== "string") return value;
-        return (...args: unknown[]) => {
-          const startedAt = performance.now();
-          try {
-            const result = value.apply(target, args);
-            if (result && typeof result === "object" && "then" in result) {
-              return Promise.resolve(result).finally(() => {
-                observability.metrics.observe("foundry.repository.query.duration_ms", performance.now() - startedAt, {
-                  repository: `storage.${groupName}`,
-                  method: property
-                });
-              });
-            }
-            observability.metrics.observe("foundry.repository.query.duration_ms", performance.now() - startedAt, {
-              repository: `storage.${groupName}`,
-              method: property
-            });
-            return result;
-          } catch (error) {
-            observability.metrics.increment("foundry.repository.query.errors", 1, {
-              repository: `storage.${groupName}`,
-              method: property
-            });
-            throw error;
-          }
-        };
-      }
-    });
-  }
-  return instrumented as T;
-}
-
-function instrumentProvider<T extends StorageProvider>(provider: T, observability: FoundryObservability): T {
+function instrumentStorageProvider<T extends StorageProvider>(
+  provider: T,
+  observability: Pick<FoundryObservability, "metrics">
+): T {
   const instrumentedMethods = new Set(["createUpload", "completeUpload", "createDownload", "deleteObject"]);
-  return new Proxy(provider, {
-    get(target, property, receiver) {
-      const value = Reflect.get(target, property, receiver);
-      if (typeof value !== "function" || typeof property !== "string" || !instrumentedMethods.has(property)) {
-        return value;
-      }
-      return (...args: unknown[]) => {
-        const startedAt = performance.now();
-        try {
-          const result = value.apply(target, args);
-          if (result && typeof result === "object" && "then" in result) {
-            return Promise.resolve(result)
-              .then((resolved) => {
-                recordProviderMetrics(observability, provider.name, property, "ok", startedAt);
-                return resolved;
-              })
-              .catch((error) => {
-                recordProviderMetrics(observability, provider.name, property, "error", startedAt);
-                throw error;
-              });
-          }
-          recordProviderMetrics(observability, provider.name, property, "ok", startedAt);
-          return result;
-        } catch (error) {
-          recordProviderMetrics(observability, provider.name, property, "error", startedAt);
-          throw error;
-        }
-      };
+  return instrumentMethods(provider, {
+    include(method) {
+      return instrumentedMethods.has(method);
+    },
+    onSuccess(method, startedAt) {
+      recordProviderMetrics(observability, provider.name, method, "ok", startedAt);
+    },
+    onError(method, startedAt) {
+      recordProviderMetrics(observability, provider.name, method, "error", startedAt);
     }
   });
 }
 
 function recordProviderMetrics(
-  observability: FoundryObservability,
+  observability: Pick<FoundryObservability, "metrics">,
   provider: string,
   method: string,
   status: "ok" | "error",

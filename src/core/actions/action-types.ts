@@ -123,6 +123,15 @@ export interface ActionDefinition {
   consumeFlowOnSuccess?: boolean;
 }
 
+export interface ModuleActionOptions {
+  policies?: PolicySet;
+  acl?: ActionAclMode;
+  checks?: ActionCheck[];
+  challengeMode?: ActionChallengeMode;
+  hooks?: ActionHooks;
+  security?: boolean;
+}
+
 export interface ActionRunOptions {
   transaction?: ActionTransactionMode;
   transactionManager?: ActionTransactionManager;

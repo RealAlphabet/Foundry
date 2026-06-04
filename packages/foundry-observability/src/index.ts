@@ -327,6 +327,81 @@ export function createProductionObservability(overrides: Partial<FoundryObservab
   });
 }
 
+export interface RepositoryInstrumentationOptions {
+  namespace?: string;
+  durationMetric?: string;
+  errorMetric?: string;
+}
+
+export function instrumentRepositoryGroups<T extends object>(
+  repositories: T,
+  observability: Pick<FoundryObservability, "metrics">,
+  options: RepositoryInstrumentationOptions = {}
+): T {
+  const instrumented: Record<string, unknown> = {};
+  for (const [groupName, group] of Object.entries(repositories as Record<string, unknown>)) {
+    if (!group || typeof group !== "object") {
+      instrumented[groupName] = group;
+      continue;
+    }
+
+    instrumented[groupName] = instrumentMethods(group as Record<string, unknown>, {
+      onSuccess(method, startedAt) {
+        observability.metrics.observe(options.durationMetric ?? "foundry.repository.query.duration_ms", performance.now() - startedAt, {
+          repository: options.namespace ? `${options.namespace}.${groupName}` : groupName,
+          method
+        });
+      },
+      onError(method) {
+        observability.metrics.increment(options.errorMetric ?? "foundry.repository.query.errors", 1, {
+          repository: options.namespace ? `${options.namespace}.${groupName}` : groupName,
+          method
+        });
+      }
+    });
+  }
+  return instrumented as T;
+}
+
+export interface MethodInstrumentationHooks {
+  onSuccess(method: string, startedAt: number): void;
+  onError(method: string, startedAt: number, error: unknown): void;
+  include?(method: string): boolean;
+}
+
+export function instrumentMethods<T extends object>(target: T, hooks: MethodInstrumentationHooks): T {
+  return new Proxy(target, {
+    get(source, property, receiver) {
+      const value = Reflect.get(source, property, receiver);
+      if (typeof value !== "function" || typeof property !== "string" || hooks.include?.(property) === false) {
+        return value;
+      }
+      return (...args: unknown[]) => {
+        const startedAt = performance.now();
+        try {
+          const result = value.apply(source, args);
+          if (result && typeof result === "object" && "then" in result) {
+            return Promise.resolve(result)
+              .then((resolved) => {
+                hooks.onSuccess(property, startedAt);
+                return resolved;
+              })
+              .catch((error) => {
+                hooks.onError(property, startedAt, error);
+                throw error;
+              });
+          }
+          hooks.onSuccess(property, startedAt);
+          return result;
+        } catch (error) {
+          hooks.onError(property, startedAt, error);
+          throw error;
+        }
+      };
+    }
+  });
+}
+
 function metricPoint(
   name: string,
   kind: MetricPoint["kind"],

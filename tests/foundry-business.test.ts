@@ -107,6 +107,55 @@ test("business module can register services without mounting routes", async () =
   }
 });
 
+test("business module declares the standard module manifest when using runtime data", () => {
+  const module = createBusinessModule({ routes: { enabled: false } });
+
+  assert.equal(module.version, "0.1.0");
+  assert.deepEqual(module.dependencies, [
+    { name: "foundation-core", required: true },
+    { name: "foundry-data", required: true },
+    { name: "foundry-events", required: true }
+  ]);
+  assert.deepEqual(module.data, { entities: businessDataEntities });
+  assert.deepEqual(module.routes, { mountPath: "/business", enabled: false });
+  assert.ok(module.governance?.resources?.length);
+  assert.ok(module.actions?.length);
+  assert.deepEqual(module.observability, {
+    healthChecks: ["foundry-business.outbox"],
+    diagnostics: ["foundry-business"],
+    metrics: ["foundry.repository.query.duration_ms", "foundry.repository.query.errors"]
+  });
+});
+
+test("business module can use runtime foundry-data repositories", async () => {
+  const store = new SQLiteDataStore({ path: ":memory:" });
+  const kernel = createFoundryKernel({
+    data: { store },
+    events: {
+      bus: {
+        async emit() {}
+      },
+      worker: { enabled: false }
+    }
+  });
+  const module = createBusinessModule({ routes: { enabled: false } });
+
+  try {
+    await kernel.register(module);
+    const currency = await module.services!.currencies.create({
+      code: "credits",
+      displayName: "Credits",
+      decimals: 0,
+      transferable: true
+    });
+
+    assert.equal(currency.code, "credits");
+    assert.ok(module.repositories);
+  } finally {
+    await kernel.dispose();
+  }
+});
+
 test("business action definitions can block before service handlers", async () => {
   const policies = new PolicyRegistry([
     definePolicy("business.action.denied", {
