@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RequestHandler } from "express";
+import { createFoundryKernel } from "../src/index.js";
 import { ActionPipeline } from "../src/core/actions/index.js";
 import { PersistentEventBus } from "../src/core/services/event-bus.js";
 import { SQLiteConnection } from "../src/infrastructure/sqlite/database.js";
@@ -24,6 +25,7 @@ import {
   createDataBusinessReadModelRepositories,
   createDataBusinessReliabilityRepositories,
   createDataBusinessSubscriptionRepositories,
+  createBusinessModule,
   createBusinessActionDefinitions,
   createBusinessServices,
   defineBusinessPolicy,
@@ -73,6 +75,36 @@ test("amount helpers parse and format minor units", () => {
   assert.equal(formatAmount("1000000000000000000", { decimals: 18 }, { trimTrailingZeros: true }), "1");
   assert.throws(() => parseAmount("10.999", { decimals: 2 }));
   assert.throws(() => parseAmount("1e18", { decimals: 0 }));
+});
+
+test("business module can register services without mounting routes", async () => {
+  const business = new SQLiteBusinessPersistence({ path: ":memory:" });
+  const kernel = createFoundryKernel({
+    events: {
+      bus: {
+        async emit() {}
+      },
+      worker: { enabled: false }
+    }
+  });
+  const mountedPaths: string[] = [];
+  kernel.runtime.mount = (path) => {
+    mountedPaths.push(path);
+  };
+  const module = createBusinessModule({
+    repositories: business,
+    routes: { enabled: false }
+  });
+
+  try {
+    await kernel.register(module);
+
+    assert.ok(kernel.services.business);
+    assert.deepEqual(mountedPaths, []);
+  } finally {
+    await kernel.dispose();
+    business.transactions.close?.();
+  }
 });
 
 test("business action definitions can block before service handlers", async () => {

@@ -5,6 +5,7 @@ import {
   ActionPipeline,
   type ActionAclPipelinePort,
   type ActionDefinition,
+  type ActionSecurityPort,
   type ActionTransactionManager
 } from "./core/actions/index.js";
 import { FoundryDataRuntime, type DataStore } from "foundry-data";
@@ -28,6 +29,7 @@ export interface FoundryKernelOptions {
     definitions?: ActionDefinition[];
     policies?: PolicyEngine;
     acl?: ActionAclPipelinePort;
+    security?: ActionSecurityPort;
     transactionManager?: ActionTransactionManager;
   };
   data?: {
@@ -85,6 +87,7 @@ export function createFoundryKernel(options: FoundryKernelOptions = {}): Foundry
   const actionTransactions = dataRuntime ? new DataActionTransactionManager(dataRuntime.store) : undefined;
   const actions = new ActionPipeline({
     observability,
+    security: options.actions?.security,
     policies: policyEngine,
     acl: options.actions?.acl,
     transactionManager: options.actions?.transactionManager ?? actionTransactions,

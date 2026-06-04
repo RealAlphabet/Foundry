@@ -58,7 +58,14 @@ test("foundation-core does not contain identity primitives", async () => {
 });
 
 test("cross-cutting packages do not import feature modules", async () => {
-  const packages = ["foundry-data", "foundry-policy", "foundry-acl", "foundry-observability", "foundry-governance"];
+  const packages = [
+    "foundry-data",
+    "foundry-policy",
+    "foundry-acl",
+    "foundry-security",
+    "foundry-observability",
+    "foundry-governance"
+  ];
   const forbiddenModules = [
     "foundry-auth",
     "foundry-oauth2",
@@ -145,6 +152,46 @@ test("storage module does not expose hardcoded admin routes", async () => {
   assert.deepEqual(violations, []);
 });
 
+test("storage module does not declare placeholder standard policies", async () => {
+  const source = await readFile(path.join(root, "packages", "foundry-storage", "src", "module.ts"), "utf8");
+
+  assert.equal(/\bpolicies\s*:\s*\[[\s\S]*storage\.upload\.max-size/.test(source), false);
+  assert.equal(/\bpolicies\s*:\s*\[[\s\S]*storage\.bucket\.access/.test(source), false);
+});
+
+test("package core directories do not depend on Express routing primitives", async () => {
+  const packageRoot = path.join(root, "packages");
+  const packageEntries = await readdir(packageRoot, { withFileTypes: true });
+  const forbiddenPatterns = [
+    /\bRouter\b/,
+    /\bRequest\b/,
+    /\bResponse\b/,
+    /\bRequestHandler\b/
+  ];
+  const violations: string[] = [];
+
+  for (const entry of packageEntries) {
+    if (!entry.isDirectory()) continue;
+    const coreDirectory = path.join(packageRoot, entry.name, "src", "core");
+    if (!(await exists(coreDirectory))) continue;
+    const files = await listFiles(coreDirectory);
+    for (const file of files) {
+      const source = await readFile(file, "utf8");
+      const imported = importsFrom(source);
+      if (imported.includes("express")) {
+        violations.push(`${relative(file)} imports express`);
+      }
+      for (const pattern of forbiddenPatterns) {
+        if (pattern.test(source)) {
+          violations.push(`${relative(file)} contains ${pattern.source}`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
+});
+
 test("oauth2 public model is subject based", async () => {
   const files = [
     path.join(root, "packages", "foundry-oauth2", "src", "core", "oauth.ts"),
@@ -174,6 +221,15 @@ async function listFiles(directory: string): Promise<string[]> {
     return tsFile.test(entry.name) ? [fullPath] : [];
   }));
   return files.flat();
+}
+
+async function exists(pathname: string): Promise<boolean> {
+  try {
+    await readdir(pathname);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function importsFrom(source: string): string[] {

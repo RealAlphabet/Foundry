@@ -6,8 +6,11 @@ import type { AddressInfo } from "node:net";
 import { definePolicy, PolicyRegistry } from "../packages/foundry-policy/src/index.js";
 import {
   oauth2ActionNames,
+  type OAuth2ConnectionDecisionStrategy,
   type OAuth2ConnectionPolicy,
+  type OAuth2LoginDecisionStrategy,
   type OAuth2LoginPolicy,
+  type OAuth2ProvisioningStrategy,
   type OAuth2ProvisioningPolicy,
   type OAuthProviderStrategy,
   type OAuthTokenSet,
@@ -67,6 +70,16 @@ test("foundry-oauth2 module links lists and disconnects provider accounts", asyn
 test("foundry-oauth2 exports typed action names", () => {
   assert.equal(oauth2ActionNames.connectionCompleteLink, "oauth2.connection.complete_link");
   assert.equal(oauth2ActionNames.loginComplete, "oauth2.login.complete");
+});
+
+test("foundry-oauth2 decision strategy aliases remain compatible with legacy policy names", () => {
+  const connection: OAuth2ConnectionDecisionStrategy = {} as OAuth2ConnectionPolicy;
+  const login: OAuth2LoginDecisionStrategy = {} as OAuth2LoginPolicy;
+  const provisioning: OAuth2ProvisioningStrategy = {} as OAuth2ProvisioningPolicy;
+
+  assert.equal(typeof connection, "object");
+  assert.equal(typeof login, "object");
+  assert.equal(typeof provisioning, "object");
 });
 
 test("foundry-oauth2 instruments authorization flow operations", async () => {

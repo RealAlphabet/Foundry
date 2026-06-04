@@ -95,15 +95,17 @@ Les routes utilisent un flow OAuth2 persiste :
 - `code_verifier` chiffre en stockage temporaire ;
 - callback refuse si `state`, `providerKey` ou `redirectUri` ne correspondent pas.
 
-## Policies
+## Decision Strategies
 
-OAuth2 expose des policies dediees :
+OAuth2 expose des strategies de decision dediees. Les anciens noms `*Policy` restent compatibles, mais les aliases recommandes evitent la confusion avec `foundry-policy` :
 
 ```ts
-OAuth2ConnectionPolicy
-OAuth2LoginPolicy
-OAuth2ProvisioningPolicy
+OAuth2ConnectionDecisionStrategy
+OAuth2LoginDecisionStrategy
+OAuth2ProvisioningStrategy
 ```
+
+`foundry-policy` reste le moteur declaratif attache aux actions `oauth2.*` via `ActionPipeline`.
 
 Le login OAuth2 verifie toujours `loginEnabled === true` avant d'emettre une session Auth.
 

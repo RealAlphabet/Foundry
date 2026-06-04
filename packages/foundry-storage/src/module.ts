@@ -77,16 +77,6 @@ export function createStorageModule(options: StorageModuleOptions = {}): Storage
     },
     governance: { resources: storageGovernanceResources },
     actions: createStorageActionDefinitions(rawRepositories, options.actions ?? {}),
-    policies: [
-      {
-        name: "storage.upload.max-size",
-        description: "Deny uploads above an application-defined size limit."
-      },
-      {
-        name: "storage.bucket.access",
-        description: "Authorize bucket/object access before delegating to a future ACL engine."
-      }
-    ],
     routes: {
       mountPath: options.mountPath ?? "/storage",
       enabled: options.routes?.enabled !== false

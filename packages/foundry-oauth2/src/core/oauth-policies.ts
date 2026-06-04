@@ -23,6 +23,8 @@ export interface OAuth2ConnectionPolicy {
   evaluate(input: OAuth2ConnectionPolicyInput): Promise<OAuth2ConnectionPolicyDecision>;
 }
 
+export type OAuth2ConnectionDecisionStrategy = OAuth2ConnectionPolicy;
+
 export interface OAuth2LoginPolicyInput extends OAuth2PolicyBaseInput {
   connectionId: EntityId;
   subject: SubjectReference;
@@ -37,6 +39,8 @@ export interface OAuth2LoginPolicy {
   evaluate(input: OAuth2LoginPolicyInput): Promise<OAuth2LoginPolicyDecision>;
 }
 
+export type OAuth2LoginDecisionStrategy = OAuth2LoginPolicy;
+
 export type OAuth2ProvisioningPolicyDecision =
   | { effect: "create_user"; loginEnabled?: boolean }
   | { effect: "link_to_user"; subject: SubjectReference; loginEnabled?: boolean }
@@ -45,6 +49,8 @@ export type OAuth2ProvisioningPolicyDecision =
 export interface OAuth2ProvisioningPolicy {
   evaluate(input: OAuth2PolicyBaseInput): Promise<OAuth2ProvisioningPolicyDecision>;
 }
+
+export type OAuth2ProvisioningStrategy = OAuth2ProvisioningPolicy;
 
 export interface OAuth2UserProvisionerInput extends OAuth2PolicyBaseInput {}
 

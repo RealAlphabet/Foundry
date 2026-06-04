@@ -80,9 +80,9 @@ Toutes les routes sensibles passent par `ActionPipeline` avant d'appeler le prov
 
 Policies dediees :
 
-- `OAuth2ConnectionPolicy` : autorise ou refuse la liaison d'un compte externe.
-- `OAuth2LoginPolicy` : autorise ou refuse l'usage d'une connexion existante pour login.
-- `OAuth2ProvisioningPolicy` : optionnelle, peut creer ou lier un utilisateur lors d'un login OAuth2 non encore connu.
+- `OAuth2ConnectionDecisionStrategy` (`OAuth2ConnectionPolicy` reste compatible) : autorise ou refuse la liaison d'un compte externe.
+- `OAuth2LoginDecisionStrategy` (`OAuth2LoginPolicy` reste compatible) : autorise ou refuse l'usage d'une connexion existante pour login.
+- `OAuth2ProvisioningStrategy` (`OAuth2ProvisioningPolicy` reste compatible) : optionnelle, peut creer ou lier un utilisateur lors d'un login OAuth2 non encore connu.
 
 Par defaut, le provisioning automatique est desactive et un compte OAuth2 inconnu est refuse.
 
@@ -93,7 +93,7 @@ Par defaut, le provisioning automatique est desactive et un compte OAuth2 inconn
 3. code OAuth2 echange ;
 4. connexion trouvee par `providerKey + providerUserId` ;
 5. `loginEnabled === true` ;
-6. `OAuth2LoginPolicy` autorisee ;
+6. `OAuth2LoginDecisionStrategy` autorisee ;
 7. session emise par `foundry-auth`.
 
 Les routes HTTP utilisent aussi un flow persiste :

@@ -52,6 +52,13 @@ Ordre recommande :
 3. Ajouter un repository outbox global base sur `foundry-data`.
 4. Ajouter un dead-letter repository persistant standard.
 5. Ajouter des packages vendor optionnels : OpenTelemetry, Prometheus, Sentry.
+6. Garder en backlog la separation HTTP future :
+   - `foundry-auth-express`
+   - `foundry-oauth2-express`
+   - `foundry-business-express`
+   - `foundry-storage-express`
+
+Ce chantier ne doit etre lance que si les routes deviennent trop lourdes, si un usage sans Express devient prioritaire, ou si un autre framework HTTP doit etre supporte.
 
 ## Instrumentation
 

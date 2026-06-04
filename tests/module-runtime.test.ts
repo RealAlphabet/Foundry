@@ -136,6 +136,67 @@ test("foundry kernel lifecycle starts stops and disposes module workers in order
   });
 });
 
+test("foundry kernel can use security without installing auth", async () => {
+  const calls: string[] = [];
+  const kernel = createFoundryKernel({
+    actions: {
+      security: {
+        async interruptIfNeeded(action, input) {
+          calls.push(`${action}:${input?.subjectKey ?? "none"}`);
+          return {
+            status: "blocked",
+            reason: "security_blocked",
+            message: "Security blocked"
+          };
+        },
+        async consumeFlow() {}
+      }
+    }
+  });
+
+  const result = await kernel.actions.run(
+    "storage.object.create_upload",
+    { subjectKey: "user:user-1" },
+    () => "never"
+  );
+
+  assert.deepEqual(calls, ["storage.object.create_upload:user:user-1"]);
+  assert.deepEqual(result, {
+    status: "blocked",
+    reason: "security_blocked",
+    message: "Security blocked"
+  });
+  await kernel.dispose();
+});
+
+test("runtime actions setSecurity can replace kernel security", async () => {
+  const kernel = createFoundryKernel({
+    actions: {
+      security: {
+        async interruptIfNeeded() {
+          return {
+            status: "blocked",
+            reason: "initial_security"
+          };
+        },
+        async consumeFlow() {}
+      }
+    }
+  });
+
+  kernel.actions.setSecurity({
+    async interruptIfNeeded() {
+      return null;
+    },
+    async consumeFlow() {}
+  });
+
+  const result = await kernel.actions.run("business.coupon.redeem", {}, () => "redeemed");
+
+  assert.equal(result, "redeemed");
+  await kernel.dispose();
+});
+
 test("foundry kernel exposes global outbox dispatcher health and diagnostics", async () => {
   const emitted: string[] = [];
   const bus: EventBus = {

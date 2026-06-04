@@ -10,7 +10,7 @@ Le package racine `foundation-core` est volontairement un kernel : il orchestre 
 | --- | --- | --- |
 | `foundation-core` | Kernel runtime, module registry, action pipeline, events HTTP basiques | [docs](docs/README.md) |
 | `foundry-identity` | Preset qui compose Auth + OAuth2 | [docs](packages/foundry-identity/README.md) |
-| `foundry-auth` | Users, credentials, sessions, TOTP, passkeys, backup codes, security flows | [docs](packages/foundry-auth/README.md) |
+| `foundry-auth` | Users, credentials, sessions, TOTP, passkeys, backup codes, auth methods | [docs](packages/foundry-auth/README.md) |
 | `foundry-oauth2` | Providers OAuth2 multi-instances, linking, login policy | [docs](packages/foundry-oauth2/README.md) |
 | `foundry-data` | Data layer declaratif, migrations, transactions, adapters | [docs](packages/foundry-data/README.md) |
 | `foundry-security` | Checks, rate limit, captcha, flows et challenges transverses | [docs](packages/foundry-security/README.md) |

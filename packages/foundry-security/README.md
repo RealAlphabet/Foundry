@@ -56,6 +56,39 @@ const security = new SecurityService(
 );
 ```
 
+## Security Runtime Independant
+
+`foundry-security` peut etre branche directement dans le kernel, sans installer `foundry-auth`.
+
+```ts
+import { createFoundryKernel } from "foundation-core";
+import {
+  SecurityService,
+  SecurityPolicyRegistry,
+  MemoryRateLimitStore,
+  RateLimitCheck
+} from "foundry-security";
+
+const store = new MemoryRateLimitStore();
+const uploadRateLimit = new RateLimitCheck({
+  store,
+  capacity: 20,
+  refillPeriodMs: 60_000,
+  key: (ctx) => `upload:${ctx.subjectKey ?? ctx.ipAddress ?? "anonymous"}`
+});
+
+const security = new SecurityService(new SecurityPolicyRegistry({
+  "storage.object.create_upload": [uploadRateLimit],
+  "business.coupon.redeem": [couponCaptcha]
+}));
+
+const foundry = createFoundryKernel({
+  actions: { security }
+});
+```
+
+`ActionPipeline` executera alors ces checks avant les policies, l'ACL, les checks d'action et le handler.
+
 ## Challenges Multiples
 
 Un check peut retourner un seul challenge :

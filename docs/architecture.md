@@ -34,6 +34,7 @@ Les modules portent leur domaine :
 - Business gere la valeur, la possession et les droits.
 - Storage gere buckets, objets, upload sessions et providers de stockage.
 - Data, Policy, ACL, Events et Observability sont des briques transversales reutilisables.
+- Security fournit rate limit, captcha, flows et challenges transverses, branchables dans `ActionPipeline` sans Auth.
 
 ## Flux Runtime
 
@@ -51,3 +52,5 @@ Les modules portent leur domaine :
 - Les domaines ne manipulent pas directement SQLite.
 - Les routes appellent des services via actions lorsque l'operation est sensible.
 - Les decisions produit extensibles passent par policies, ACL, checks ou hooks, pas par du code hardcode dans Core.
+- Les dossiers `core/` des packages ne dependent jamais d'Express ; les routes vivent dans `api/` et sont montees optionnellement par `module.ts`.
+- Les packages HTTP separes (`foundry-*-express`) sont un chantier futur si les routes deviennent trop lourdes ou si un autre framework HTTP devient prioritaire.

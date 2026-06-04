@@ -6,6 +6,8 @@ Cet exemple montre comment proteger Storage avec les mecanismes disponibles aujo
 - `foundry-policy` pour les regles declaratives ;
 - `foundry-acl` pour les decisions ABAC riches.
 
+Storage ne declare pas de policies standards placeholder. Les policies produit comme `storage.upload.max-size` sont definies par l'application avec `foundry-policy`, puis attachees aux actions Storage.
+
 ## Exemple
 
 ```ts

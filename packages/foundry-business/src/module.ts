@@ -26,6 +26,9 @@ export interface BusinessModuleOptions {
   actions?: BusinessActionOptionsMap;
   actionPolicies?: BusinessActionPolicyMap;
   sqlite?: SQLiteBusinessOptions;
+  routes?: {
+    enabled?: boolean;
+  };
 }
 
 export interface BusinessModule extends FoundryModule {
@@ -59,16 +62,18 @@ export function createBusinessModule(options: BusinessModuleOptions = {}): Busin
       module.repositories = repositories;
       module.services = services;
 
-      runtime.mount(
-        options.mountPath ?? "/business",
-        createBusinessRoutes({
-          authGuard: requireHttpAuthGuard(runtime),
-          subjectResolver: requireHttpSubjectResolver(runtime),
-          services,
-          actions: runtime.actions,
-          transactionManager: toActionTransactionManager(repositories.transactions)
-        })
-      );
+      if (options.routes?.enabled !== false) {
+        runtime.mount(
+          options.mountPath ?? "/business",
+          createBusinessRoutes({
+            authGuard: requireHttpAuthGuard(runtime),
+            subjectResolver: requireHttpSubjectResolver(runtime),
+            services,
+            actions: runtime.actions,
+            transactionManager: toActionTransactionManager(repositories.transactions)
+          })
+        );
+      }
       runtime.services.business = services;
       runtime.repositories.business = repositories;
       runtime.observability.health.register({
