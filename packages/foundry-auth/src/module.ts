@@ -29,11 +29,13 @@ import type {
 import {
   AuthenticationService,
   AuthMethodRegistry,
+  authActionNames,
   BackupCodeService,
   DefaultSessionIssuer,
   PasskeyLoginProvider,
   PasskeyService,
   PersistentEventBus,
+  type AuthActionName,
   type AuthMethodProvider,
   type SessionIssuer,
   SystemClock,
@@ -132,32 +134,29 @@ export interface AuthModuleRepositories {
   actionTransactions: ActionTransactionManager;
 }
 
-export const authActionNames = {
-  register: "auth.register",
-  loginPassword: "auth.login.password",
-  loginPasskey: "auth.login.passkey",
-  sessionRevoke: "auth.session.revoke",
-  flowComplete: "auth.flow.complete",
-  flowCompleteCaptcha: "auth.flow.complete:captcha",
-  flowCompleteTotp: "auth.flow.complete:totp",
-  flowCompleteBackupCode: "auth.flow.complete:backup_code",
-  flowCompletePasskey: "auth.flow.complete:passkey"
-} as const;
-
-export type AuthActionName = (typeof authActionNames)[keyof typeof authActionNames];
-
 export interface AuthActionOptions extends ModuleActionOptions {}
 
 const AUTH_ACTION_DEFAULTS: Record<AuthActionName, Pick<ActionDefinition, "consumeFlowOnSuccess" | "security">> = {
+  [authActionNames.me]: {},
   [authActionNames.register]: { consumeFlowOnSuccess: true },
   [authActionNames.loginPassword]: { consumeFlowOnSuccess: true },
   [authActionNames.loginPasskey]: {},
   [authActionNames.sessionRevoke]: {},
+  [authActionNames.sessionList]: {},
   [authActionNames.flowComplete]: { security: false },
   [authActionNames.flowCompleteCaptcha]: { security: false },
   [authActionNames.flowCompleteTotp]: { security: false },
   [authActionNames.flowCompleteBackupCode]: { security: false },
-  [authActionNames.flowCompletePasskey]: { security: false }
+  [authActionNames.flowCompletePasskey]: { security: false },
+  [authActionNames.totpStatus]: {},
+  [authActionNames.totpSetup]: {},
+  [authActionNames.totpVerify]: {},
+  [authActionNames.totpDisable]: {},
+  [authActionNames.backupCodesMetadata]: {},
+  [authActionNames.backupCodesRegenerate]: {},
+  [authActionNames.passkeysList]: {},
+  [authActionNames.passkeysRegister]: {},
+  [authActionNames.passkeysDelete]: {}
 };
 
 function createAuthActionDefinitions(options: Partial<Record<AuthActionName, AuthActionOptions>> = {}): ActionDefinition[] {
@@ -343,6 +342,7 @@ function mountAuthRoutes(
     totp: services.totp,
     backupCodes: services.backupCodes,
     passkeys: services.passkeys,
+    actions: runtime.actions,
     events
   };
   runtime.mount(mount.auth ?? "/auth", createAuthRoutes(deps));

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { EventRepository } from "foundation-core";
+import type { ActionRunner, EventRepository } from "foundation-core";
 import type { AuthenticationService, BackupCodeService, PasskeyService, TotpService } from "../core/index.js";
 import {
   AuthController,
@@ -14,12 +14,13 @@ export interface AuthApiDependencies {
   totp: TotpService;
   backupCodes: BackupCodeService;
   passkeys: PasskeyService;
+  actions: ActionRunner;
   events: EventRepository;
 }
 
 export function createAuthRoutes(deps: AuthApiDependencies): Router {
   const router = Router();
-  const controller = new AuthController(deps.auth);
+  const controller = new AuthController(deps.auth, deps.actions);
   const authenticated = requireAuth(deps.auth);
 
   router.post("/register", controller.register);
@@ -35,7 +36,7 @@ export function createAuthRoutes(deps: AuthApiDependencies): Router {
 
 export function createSessionRoutes(deps: AuthApiDependencies): Router {
   const router = Router();
-  const controller = new SessionController(deps.auth);
+  const controller = new SessionController(deps.auth, deps.actions);
   const authenticated = requireAuth(deps.auth);
 
   router.get("/", authenticated, controller.list);
@@ -46,7 +47,7 @@ export function createSessionRoutes(deps: AuthApiDependencies): Router {
 
 export function createTotpRoutes(deps: AuthApiDependencies): Router {
   const router = Router();
-  const controller = new TotpController(deps.totp);
+  const controller = new TotpController(deps.totp, deps.actions);
   const authenticated = requireAuth(deps.auth);
 
   router.post("/setup", authenticated, controller.setup);
@@ -59,7 +60,7 @@ export function createTotpRoutes(deps: AuthApiDependencies): Router {
 export function createSecurityRoutes(deps: AuthApiDependencies): Router {
   const router = Router();
   const authenticated = requireAuth(deps.auth);
-  const controller = new SecurityController(deps.totp, deps.backupCodes, deps.passkeys);
+  const controller = new SecurityController(deps.totp, deps.backupCodes, deps.passkeys, deps.actions);
 
   router.get("/totp", authenticated, controller.totpStatus);
   router.get("/backup-codes", authenticated, controller.backupCodeMetadata);

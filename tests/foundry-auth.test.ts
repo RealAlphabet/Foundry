@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes } from "node:crypto";
-import { authActionNames, createAuthModule, type AuthMethodProvider, type PasskeyAssertionVerifier } from "../packages/foundry-auth/src/index.js";
+import {
+  authActionNames,
+  createAuthModule,
+  SecurityController,
+  type AuthMethodProvider,
+  type PasskeyAssertionVerifier
+} from "../packages/foundry-auth/src/index.js";
 import { FoundryDataRuntime, SQLiteDataStore } from "../packages/foundry-data/src/index.js";
 import { GovernanceRegistry } from "../packages/foundry-governance/src/index.js";
 import { ActionPipeline, createNoopObservability, FoundryModuleRegistry, type FoundryRuntime } from "../src/index.js";
@@ -218,3 +224,82 @@ test("foundry-auth action options can block password login before credentials", 
   assert.equal(result.reason, "auth_login_check_denied");
   await data.store.close?.();
 });
+
+test("foundry-auth security endpoints run configurable actions before service handlers", async () => {
+  let regenerateCalled = false;
+  const actions = new ActionPipeline({
+    definitions: [
+      {
+        name: authActionNames.backupCodesRegenerate,
+        checks: [
+          {
+            name: "auth.backup-codes.denied",
+            evaluate() {
+              return {
+                effect: "deny",
+                reason: "auth_backup_codes_denied",
+                message: "Backup code regeneration denied"
+              };
+            }
+          }
+        ]
+      }
+    ]
+  });
+  const controller = new SecurityController(
+    { isEnabled: async () => false } as any,
+    {
+      metadata: async () => ({ remaining: 0 }),
+      regenerate: async () => {
+        regenerateCalled = true;
+        return { codes: ["never"] };
+      }
+    } as any,
+    { list: async () => [], register: async () => ({}), delete: async () => undefined } as any,
+    actions
+  );
+  const res = createTestResponse();
+
+  await controller.regenerateBackupCodes(createAuthenticatedRequest("POST", "/security/backup-codes/regenerate") as any, res as any);
+
+  assert.equal(regenerateCalled, false);
+  assert.equal(res.statusCode, 403);
+  assert.deepEqual(res.body, {
+    status: "blocked",
+    reason: "auth_backup_codes_denied",
+    message: "Backup code regeneration denied",
+    retryAfterSeconds: undefined
+  });
+});
+
+function createAuthenticatedRequest(method: string, path: string) {
+  return {
+    method,
+    path,
+    ip: "127.0.0.1",
+    route: { path },
+    user: { id: "user-1", email: "user@example.test" },
+    session: { id: "session-1" },
+    header(name: string) {
+      return name.toLowerCase() === "user-agent" ? "foundry-test" : undefined;
+    }
+  };
+}
+
+function createTestResponse() {
+  return {
+    statusCode: 200,
+    body: undefined as unknown,
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload: unknown) {
+      this.body = payload;
+      return this;
+    },
+    end() {
+      return this;
+    }
+  };
+}

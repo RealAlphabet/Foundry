@@ -29,44 +29,126 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
   const services = options.services;
   const actions = options.actions;
 
-  router.get("/currencies", auth, async (_req, res, next) => {
-    try { res.json({ currencies: await services.currencies.list() }); } catch (error) { next(error); }
+  router.get("/currencies", auth, async (req, res, next) => {
+    try {
+      const current = subject(req);
+      const currencies = await actions.run(
+        businessActionNames.currencyList,
+        actionContext(req, businessActionNames.currencyList, current, { type: "business.currency" }),
+        () => services.currencies.list()
+      );
+      if (sendActionInterruption(res, currencies)) return;
+      res.json({ currencies });
+    } catch (error) { next(error); }
   });
 
-  router.get("/prices", auth, async (_req, res, next) => {
-    try { res.json({ prices: await services.prices.list() }); } catch (error) { next(error); }
+  router.get("/prices", auth, async (req, res, next) => {
+    try {
+      const current = subject(req);
+      const prices = await actions.run(
+        businessActionNames.priceList,
+        actionContext(req, businessActionNames.priceList, current, { type: "business.price" }),
+        () => services.prices.list()
+      );
+      if (sendActionInterruption(res, prices)) return;
+      res.json({ prices });
+    } catch (error) { next(error); }
   });
 
   router.get("/wallets", auth, async (req, res, next) => {
-    try { res.json({ wallets: await services.wallets.list(subject(req).subject) }); } catch (error) { next(error); }
+    try {
+      const current = subject(req);
+      const wallets = await actions.run(
+        businessActionNames.walletList,
+        actionContext(req, businessActionNames.walletList, current, { type: "business.wallet" }),
+        () => services.wallets.list(current.subject)
+      );
+      if (sendActionInterruption(res, wallets)) return;
+      res.json({ wallets });
+    } catch (error) { next(error); }
   });
 
   router.post("/wallets", auth, async (req, res, next) => {
-    try { res.status(201).json({ wallet: await services.wallets.create(subject(req).subject) }); } catch (error) { next(error); }
+    try {
+      const current = subject(req);
+      const wallet = await actions.run(
+        businessActionNames.walletCreate,
+        actionContext(req, businessActionNames.walletCreate, current, { type: "business.wallet" }),
+        () => services.wallets.create(current.subject),
+        { transactionManager: options.transactionManager }
+      );
+      if (sendActionInterruption(res, wallet)) return;
+      res.status(201).json({ wallet });
+    } catch (error) { next(error); }
   });
 
   router.get("/wallets/:id/balances", auth, async (req, res, next) => {
-    try { res.json({ balances: await services.wallets.balances(routeParam(req.params.id)) }); } catch (error) { next(error); }
+    try {
+      const walletId = routeParam(req.params.id);
+      const current = subject(req);
+      const balances = await actions.run(
+        businessActionNames.walletBalanceList,
+        actionContext(req, businessActionNames.walletBalanceList, current, { type: "business.wallet", id: walletId }),
+        () => services.wallets.balances(walletId)
+      );
+      if (sendActionInterruption(res, balances)) return;
+      res.json({ balances });
+    } catch (error) { next(error); }
   });
 
   router.get("/balances", auth, async (req, res, next) => {
     try {
-      const wallets = await services.wallets.list(subject(req).subject);
-      const balances = (await Promise.all(wallets.map((wallet) => services.wallets.balances(wallet.id)))).flat();
+      const current = subject(req);
+      const balances = await actions.run(
+        businessActionNames.balanceList,
+        actionContext(req, businessActionNames.balanceList, current, { type: "business.balance" }),
+        async () => {
+          const wallets = await services.wallets.list(current.subject);
+          return (await Promise.all(wallets.map((wallet) => services.wallets.balances(wallet.id)))).flat();
+        }
+      );
+      if (sendActionInterruption(res, balances)) return;
       res.json({ balances });
     } catch (error) { next(error); }
   });
 
   router.get("/inventory", auth, async (req, res, next) => {
-    try { res.json({ items: await services.inventory.list(subject(req).subject) }); } catch (error) { next(error); }
+    try {
+      const current = subject(req);
+      const items = await actions.run(
+        businessActionNames.inventoryList,
+        actionContext(req, businessActionNames.inventoryList, current, { type: "business.inventory" }),
+        () => services.inventory.list(current.subject)
+      );
+      if (sendActionInterruption(res, items)) return;
+      res.json({ items });
+    } catch (error) { next(error); }
   });
 
   router.get("/entitlements", auth, async (req, res, next) => {
-    try { res.json({ entitlements: await services.entitlements.list(subject(req).subject) }); } catch (error) { next(error); }
+    try {
+      const current = subject(req);
+      const entitlements = await actions.run(
+        businessActionNames.entitlementList,
+        actionContext(req, businessActionNames.entitlementList, current, { type: "business.entitlement" }),
+        () => services.entitlements.list(current.subject)
+      );
+      if (sendActionInterruption(res, entitlements)) return;
+      res.json({ entitlements });
+    } catch (error) { next(error); }
   });
 
-  router.get("/products", auth, async (_req, res, next) => {
-    try { res.json({ products: await services.products.list() }); } catch (error) { next(error); }
+  router.get("/products", auth, async (req, res, next) => {
+    try {
+      const current = subject(req);
+      const products = await actions.run(
+        businessActionNames.productList,
+        actionContext(req, businessActionNames.productList, current, { type: "business.product" }),
+        () => services.products.list()
+      );
+      if (sendActionInterruption(res, products)) return;
+      res.json({ products });
+    } catch (error) { next(error); }
   });
 
   router.post("/products/:id/purchase", auth, async (req, res, next) => {
@@ -97,7 +179,13 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
 
   router.get("/purchases", auth, async (req, res, next) => {
     try {
-      const page = await services.purchases.list(subject(req).subject, paginationFromQuery(req.query));
+      const current = subject(req);
+      const page = await actions.run(
+        businessActionNames.purchaseList,
+        actionContext(req, businessActionNames.purchaseList, current, { type: "business.purchase" }, paginationFromQuery(req.query)),
+        () => services.purchases.list(current.subject, paginationFromQuery(req.query))
+      );
+      if (sendActionInterruption(res, page)) return;
       res.json({
         purchases: page.items,
         nextCursor: page.nextCursor
@@ -107,7 +195,13 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
 
   router.get("/quotes", auth, async (req, res, next) => {
     try {
-      const page = await services.purchases.quotes(subject(req).subject, paginationFromQuery(req.query));
+      const current = subject(req);
+      const page = await actions.run(
+        businessActionNames.quoteList,
+        actionContext(req, businessActionNames.quoteList, current, { type: "business.quote" }, paginationFromQuery(req.query)),
+        () => services.purchases.quotes(current.subject, paginationFromQuery(req.query))
+      );
+      if (sendActionInterruption(res, page)) return;
       res.json({
         quotes: page.items,
         nextCursor: page.nextCursor
@@ -115,13 +209,28 @@ export function createBusinessRoutes(options: BusinessApiOptions): Router {
     } catch (error) { next(error); }
   });
 
-  router.get("/plans", auth, async (_req, res, next) => {
-    try { res.json({ plans: await services.subscriptions.plans() }); } catch (error) { next(error); }
+  router.get("/plans", auth, async (req, res, next) => {
+    try {
+      const current = subject(req);
+      const plans = await actions.run(
+        businessActionNames.planList,
+        actionContext(req, businessActionNames.planList, current, { type: "business.plan" }),
+        () => services.subscriptions.plans()
+      );
+      if (sendActionInterruption(res, plans)) return;
+      res.json({ plans });
+    } catch (error) { next(error); }
   });
 
   router.get("/subscriptions", auth, async (req, res, next) => {
     try {
-      const page = await services.subscriptions.list(subject(req).subject, paginationFromQuery(req.query));
+      const current = subject(req);
+      const page = await actions.run(
+        businessActionNames.subscriptionList,
+        actionContext(req, businessActionNames.subscriptionList, current, { type: "business.subscription" }, paginationFromQuery(req.query)),
+        () => services.subscriptions.list(current.subject, paginationFromQuery(req.query))
+      );
+      if (sendActionInterruption(res, page)) return;
       res.json({ subscriptions: page.items, nextCursor: page.nextCursor });
     } catch (error) { next(error); }
   });

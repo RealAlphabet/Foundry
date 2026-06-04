@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import type { RequestHandler } from "express";
 import { createFoundryKernel } from "../src/index.js";
 import { ActionPipeline } from "../src/core/actions/index.js";
@@ -259,6 +260,36 @@ test("business action definitions support checks and ACL before service handlers
     reason: "business_acl_denied",
     message: "Business ACL denied"
   });
+});
+
+test("business user routes invoke configured action names", () => {
+  const source = readFileSync(new URL("../packages/foundry-business/src/api/business-routes.ts", import.meta.url), "utf8");
+  const routedActionKeys = [
+    "currencyList",
+    "priceList",
+    "walletList",
+    "walletCreate",
+    "walletBalanceList",
+    "balanceList",
+    "inventoryList",
+    "entitlementList",
+    "productList",
+    "productPurchase",
+    "purchaseList",
+    "quoteList",
+    "planList",
+    "subscriptionList",
+    "subscriptionCreate",
+    "subscriptionRenew",
+    "subscriptionCancelAtPeriodEnd",
+    "subscriptionCancel",
+    "couponRedeem",
+    "giftCardRedeem"
+  ];
+
+  for (const key of routedActionKeys) {
+    assert.match(source, new RegExp(`actions\\.run\\(\\s*businessActionNames\\.${key}`));
+  }
 });
 
 test("SQLiteBusinessPersistence fails on incompatible existing Business tables", () => {
