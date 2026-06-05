@@ -44,6 +44,7 @@ Realise dans cette passe :
 - docs Events/Data/Auth/Policy/Governance/Observability mises a jour.
 - `foundry-crypto` cree pour `SecretCipher` et AES-256-GCM ;
 - Storage ne cree plus de SQLite/provider local implicite ;
+- Storage module compose uniquement `provider` + repositories/runtime data, sans options `local`/`sqlite` ;
 - OAuth2 decouple de Auth via un session issuer structurel ;
 - `foundry-events` fournit `foundryOutboxDataEntities`, `createDataOutboxRepository` et `createDataOutboxDeadLetterRepository` ;
 - le runtime expose `outboxPublisher` quand une outbox globale est fournie.

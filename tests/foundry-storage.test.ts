@@ -242,19 +242,7 @@ test("storage module requires explicit repositories or runtime data", async () =
 
   await assert.rejects(
     () => kernel.register(storage),
-    /Foundry Storage requires runtime data, explicit repositories, or explicit sqlite options/
-  );
-  await kernel.dispose();
-});
-
-test("storage module requires an explicit provider or local provider options", async () => {
-  const data = new SQLiteDataStore({ path: ":memory:" });
-  const kernel = createFoundryKernel({ data: { store: data } });
-  const storage = createStorageModule({ routes: { enabled: false } });
-
-  await assert.rejects(
-    () => kernel.register(storage),
-    /Foundry Storage requires an explicit provider or local provider options/
+    /Foundry Storage requires runtime data or explicit repositories/
   );
   await kernel.dispose();
 });
@@ -274,6 +262,25 @@ test("storage module can use runtime data with an explicit provider", async () =
     assert.ok(storage.repositories);
   } finally {
     await kernel.dispose();
+  }
+});
+
+test("storage module can use explicit SQLite repositories with an explicit provider", async () => {
+  const persistence = new SQLiteStoragePersistence({ path: ":memory:" });
+  const kernel = createFoundryKernel();
+  const storage = createStorageModule({
+    provider: new FakeStorageProvider(),
+    repositories: persistence,
+    routes: { enabled: false }
+  });
+
+  try {
+    await kernel.register(storage);
+    const bucket = await storage.services!.buckets.create({ key: "explicit-sqlite" });
+    assert.equal(bucket.key, "explicit-sqlite");
+  } finally {
+    await kernel.dispose();
+    persistence.close();
   }
 });
 

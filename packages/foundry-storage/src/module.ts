@@ -5,6 +5,7 @@ import type {
   ModuleActionOptions,
   ModuleRoutesOptions
 } from "foundation-core";
+import type { Router } from "express";
 import { applyModuleActionOptions } from "foundation-core";
 import type { EventBus } from "foundry-events";
 import { instrumentMethods, instrumentRepositoryGroups, type FoundryObservability } from "foundry-observability";
@@ -80,7 +81,7 @@ export function createStorageModule(options: StorageModuleOptions): StorageModul
     async register(runtime: FoundryRuntime) {
       if (usesRuntimeData) {
         if (!runtime.data) {
-          throw new Error("Foundry Storage requires runtime data, explicit repositories, or explicit sqlite options");
+          throw new Error("Foundry Storage requires runtime data or explicit repositories");
         }
         await runtime.data.registerModuleData(module.name, { entities: storageDataEntities });
       }
@@ -197,7 +198,7 @@ function createDeferredStorageTransactionManager(): StorageRepositories["transac
   };
 }
 
-function hasLocalRouter(provider: StorageProvider): provider is StorageProvider & { createRouter(): unknown } {
+function hasLocalRouter(provider: StorageProvider): provider is StorageProvider & { createRouter(): Router } {
   return "createRouter" in provider && typeof (provider as { createRouter?: unknown }).createRouter === "function";
 }
 

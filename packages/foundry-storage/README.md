@@ -16,8 +16,8 @@ Storage ne cree plus de base SQLite ni de provider local par defaut.
 
 Le developpeur doit fournir :
 
-- des repositories explicites, un `runtime.data`, ou `sqlite` explicitement ;
-- et un provider explicite via `provider` ou `local`.
+- des repositories explicites ou un `runtime.data` ;
+- et un provider explicite via `provider`.
 
 Exemple avec `runtime.data` :
 
@@ -27,10 +27,11 @@ const foundry = createFoundryKernel({
 });
 
 foundry.register(createStorageModule({
-  local: {
+  provider: new LocalStorageProvider({
     rootPath: "./uploads",
-    publicBaseUrl: "http://localhost:3000/storage/_local"
-  }
+    publicBaseUrl: "http://localhost:3000/storage/_local",
+    routeBasePath: "/storage/_local"
+  })
 }));
 ```
 
@@ -42,6 +43,10 @@ foundry.register(createStorageModule({
   provider
 }));
 ```
+
+`LocalStorageProvider.routeBasePath` doit correspondre au router local monte par le module.
+Avec le `mountPath` par defaut `/storage`, la route locale attendue est `/storage/_local`.
+Si `mountPath` change, configure aussi `routeBasePath`.
 
 ## Docs
 

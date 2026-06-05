@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { createFoundryIdentityPreset } from "foundry-identity";
 import { MemoryRateLimitStore, RateLimitCheck } from "foundry-security";
 import { definePolicy, PolicyRegistry } from "foundry-policy";
-import { createStorageModule, SQLiteStoragePersistence } from "foundry-storage";
+import { createStorageModule, LocalStorageProvider, SQLiteStoragePersistence } from "foundry-storage";
 
 const storageRepositories = new SQLiteStoragePersistence({
   path: "foundry-storage.sqlite"
@@ -77,6 +77,10 @@ const foundry = await createFoundryIdentityPreset({
 
 await foundry.register(
   createStorageModule({
+    provider: new LocalStorageProvider({
+      rootPath: "./uploads",
+      routeBasePath: "/storage/_local"
+    }),
     repositories: storageRepositories,
     actions: {
       "storage.object.create_upload": {

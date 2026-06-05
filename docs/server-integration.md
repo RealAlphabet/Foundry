@@ -70,11 +70,17 @@ process.on("SIGTERM", async () => {
 
 ```ts
 import { createFoundryKernel } from "foundation-core";
-import { createStorageModule } from "foundry-storage";
+import { createStorageModule, LocalStorageProvider } from "foundry-storage";
 
 const foundry = createFoundryKernel();
 
-await foundry.register(createStorageModule({ routes: { enabled: false } }));
+await foundry.register(createStorageModule({
+  provider: new LocalStorageProvider({
+    rootPath: "./uploads",
+    routeBasePath: "/storage/_local"
+  }),
+  routes: { enabled: false }
+}));
 await foundry.start();
 ```
 

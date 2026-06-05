@@ -190,6 +190,23 @@ test("storage module does not declare placeholder standard policies", async () =
   assert.equal(/\bpolicies\s*:\s*\[[\s\S]*storage\.bucket\.access/.test(source), false);
 });
 
+test("storage module does not construct concrete storage adapters", async () => {
+  const source = await readFile(path.join(root, "packages", "foundry-storage", "src", "module.ts"), "utf8");
+  const forbiddenPatterns = [
+    /\bLocalStorageProvider\b/,
+    /\bLocalStorageProviderOptions\b/,
+    /\bSQLiteStoragePersistence\b/,
+    /\bSQLiteStorageOptions\b/,
+    /\blocal\?\s*:/,
+    /\bsqlite\?\s*:/
+  ];
+  const violations = forbiddenPatterns
+    .filter((pattern) => pattern.test(source))
+    .map((pattern) => pattern.source);
+
+  assert.deepEqual(violations, []);
+});
+
 test("package core directories do not depend on Express routing primitives", async () => {
   const packageRoot = path.join(root, "packages");
   const packageEntries = await readdir(packageRoot, { withFileTypes: true });

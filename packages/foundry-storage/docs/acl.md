@@ -58,6 +58,7 @@ import { createFoundryKernel } from "foundation-core";
 import {
   createStorageAclResourceLoaders,
   createStorageModule,
+  LocalStorageProvider,
   createStandardStorageAclRules,
   SQLiteStoragePersistence
 } from "foundry-storage";
@@ -79,6 +80,10 @@ const foundry = createFoundryKernel({
 
 foundry.register(
   createStorageModule({
+    provider: new LocalStorageProvider({
+      rootPath: "./uploads",
+      routeBasePath: "/storage/_local"
+    }),
     repositories: storageRepositories,
     actions: {
       "storage.object.download": { acl: "required" },
